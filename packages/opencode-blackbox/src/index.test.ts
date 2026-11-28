@@ -161,6 +161,8 @@ describe("@softprobe/opencode-blackbox", () => {
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("@softprobe/e2e/playwright");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("@softprobe/e2e/mobile");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("Maestro (`.yaml`)");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain(".e2e/cache/");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("regression tests");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("bootstrap_project");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("opencode-softprobe.json");
   });
