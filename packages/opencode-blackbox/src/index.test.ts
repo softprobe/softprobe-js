@@ -164,6 +164,10 @@ describe("@softprobe/opencode-blackbox", () => {
     expect(BLACKBOX_SYSTEM_PROMPT).toContain(".e2e/cache/");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("regression tests");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("bootstrap_project");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("workspace_picker_required");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain(".gitignore");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("zero-instrumentation UI-only");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("do not poll `whoami`");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("opencode-softprobe.json");
   });
 });
