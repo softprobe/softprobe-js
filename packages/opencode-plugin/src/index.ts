@@ -427,6 +427,7 @@ export const SoftprobePlugin: Plugin = async (input) => {
       environment: credentials.environment,
       userId: credentials.userId,
       serviceName: credentials.serviceName ?? "opencode",
+      ...(credentials.agentName ? { agentName: credentials.agentName } : {}),
       sessionLookup: createSessionLookup(input?.client),
     });
     log("info", `OTLP tracing initialized at ${credentials.otlp.tracesEndpoint}`);

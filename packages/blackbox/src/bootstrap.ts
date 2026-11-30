@@ -51,7 +51,7 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
- * Provision or reuse a workspace, Agent, and Ingestion Key via Explorer's `bootstrap_project` MCP tool.
+ * Provision or reuse a workspace Default Ingestion Key via Explorer's `bootstrap_project` MCP tool.
  */
 export async function bootstrapProject(params: {
   readonly explorerUrl: ExplorerUrl;
@@ -92,16 +92,20 @@ export async function bootstrapProject(params: {
 
   const workspaceId = nonEmptyString(output.body.workspaceId);
   const agentId = nonEmptyString(output.body.agentId);
+  const keyId = nonEmptyString(output.body.keyId);
+  const agentName = nonEmptyString(output.body.agentName);
   const ingestionKey = nonEmptyString(output.body.ingestionKey);
   const otlpEndpoint = nonEmptyString(output.body.otlpEndpoint);
 
-  if (!workspaceId || !agentId || !ingestionKey || !otlpEndpoint) {
+  if (!workspaceId || !ingestionKey || !otlpEndpoint) {
     throw new Error("Explorer bootstrap_project response is missing required fields");
   }
 
   return {
     workspaceId,
-    agentId,
+    ...(agentId ? { agentId } : {}),
+    ...(keyId ? { keyId } : {}),
+    ...(agentName ? { agentName } : {}),
     ingestionKey: ingestionKey as IngestionKey,
     otlpEndpoint,
   };

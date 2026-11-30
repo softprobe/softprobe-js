@@ -71,7 +71,9 @@ export async function runInit(
     ...(bootstrapped
       ? {
           workspaceId: bootstrapped.workspaceId,
-          agentId: bootstrapped.agentId,
+          ...(bootstrapped.agentId ? { agentId: bootstrapped.agentId } : {}),
+          ...(bootstrapped.keyId ? { keyId: bootstrapped.keyId } : {}),
+          ...(bootstrapped.agentName ? { agentName: bootstrapped.agentName } : {}),
           otlpEndpoint: bootstrapped.otlpEndpoint,
         }
       : {}),

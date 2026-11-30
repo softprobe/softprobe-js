@@ -29,6 +29,7 @@ export type BrowserRuntimeOptions = {
   otlpHeaders?: Record<string, string>;
   resourceAttributes?: ResourceAttributes;
   serviceName?: string;
+  agentName?: string;
   environment?: string;
   apiOrigins?: string[];
   httpBodyCapture?: boolean | HttpBodyCaptureOptions;
@@ -104,6 +105,9 @@ export function createBrowserRuntime(
   const sdk = startTracesSdk({
     serviceName: options.serviceName,
     resourceAttributes: {
+      ...(options.agentName?.trim()
+        ? { "agent.name": options.agentName.trim() }
+        : {}),
       ...(options.environment
         ? { "deployment.environment.name": options.environment }
         : {}),

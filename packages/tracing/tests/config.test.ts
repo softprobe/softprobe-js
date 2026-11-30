@@ -130,6 +130,35 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     });
   });
 
+  it("extracts agentName from SOFTPROBE_AGENT_NAME and OTEL_RESOURCE_ATTRIBUTES agent.name", () => {
+    const fromEnvVar = resolveSoftprobeConfigFromEnv({
+      INGESTION_KEY: "pk",
+      OTEL_SERVICE_NAME: "travel-api",
+      SOFTPROBE_AGENT_NAME: "concierge-agent",
+    });
+    expect(fromEnvVar).toMatchObject({
+      serviceName: "travel-api",
+      agentName: "concierge-agent",
+      resourceAttributes: {
+        "service.name": "travel-api",
+        "agent.name": "concierge-agent",
+      },
+    });
+
+    const fromResourceAttr = resolveSoftprobeConfigFromEnv({
+      INGESTION_KEY: "pk",
+      OTEL_RESOURCE_ATTRIBUTES: "service.name=travel-api,agent.name=flight-planner",
+    });
+    expect(fromResourceAttr).toMatchObject({
+      serviceName: "travel-api",
+      agentName: "flight-planner",
+      resourceAttributes: {
+        "service.name": "travel-api",
+        "agent.name": "flight-planner",
+      },
+    });
+  });
+
   it("uses the generic endpoint as a base and the generic headers as defaults", () => {
     const cfg = resolveSoftprobeConfigFromEnv({
       SOFTPROBE_BASE_URL: "https://explorer-staging.softprobe.ai/api/thelake",
@@ -230,6 +259,32 @@ describe("resolveSoftprobeConfigFromObject", () => {
       ingestionKey: "pk",
       baseUrl: "",
     })).toThrow(/baseUrl must be non-empty/);
+  });
+
+  it("accepts agentName and resourceAttributes agent.name on direct objects", () => {
+    expect(
+      resolveSoftprobeConfigFromObject({
+        ingestionKey: "pk",
+        serviceName: "travel-api",
+        agentName: "concierge-agent",
+      }),
+    ).toMatchObject({
+      serviceName: "travel-api",
+      agentName: "concierge-agent",
+      resourceAttributes: {
+        "agent.name": "concierge-agent",
+      },
+    });
+
+    expect(
+      resolveSoftprobeConfigFromObject({
+        ingestionKey: "pk",
+        resourceAttributes: { "agent.name": "from-attrs-agent" },
+      }),
+    ).toMatchObject({
+      agentName: "from-attrs-agent",
+      resourceAttributes: { "agent.name": "from-attrs-agent" },
+    });
   });
 
   it("rejects protocols the Softprobe exporter cannot use", () => {

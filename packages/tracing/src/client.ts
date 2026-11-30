@@ -147,6 +147,12 @@ export class SoftprobeClient {
       resourceAttributes[ATTR_SERVICE_NAME] = overrides.serviceName;
     }
     if (
+      overrides.agentName &&
+      overrides.resourceAttributes?.["agent.name"] === undefined
+    ) {
+      resourceAttributes["agent.name"] = overrides.agentName;
+    }
+    if (
       overrides.environment &&
       overrides.resourceAttributes?.["deployment.environment.name"] === undefined
     ) {
@@ -189,9 +195,11 @@ export class SoftprobeClient {
     }
 
     const serviceName = options.serviceName ?? "softprobe-app";
+    const agentName = options.agentName?.trim();
     const resourceAttrs = {
       "telemetry.sdk.name": "softprobe",
       [ATTR_SERVICE_NAME]: serviceName,
+      ...(agentName ? { "agent.name": agentName } : {}),
       ...(options.serviceVersion
         ? { [ATTR_SERVICE_VERSION]: options.serviceVersion }
         : {}),

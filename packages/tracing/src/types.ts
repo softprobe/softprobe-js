@@ -52,6 +52,7 @@ export interface SoftprobeConfig {
   otlp?: OtlpExportOptions;
   resourceAttributes?: ResourceAttributes;
   serviceName?: string;
+  agentName?: string;
   serviceVersion?: string;
   environment?: string;
   release?: string;

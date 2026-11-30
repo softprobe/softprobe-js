@@ -158,5 +158,47 @@ describe("blackbox hook", () => {
       "claude-code.generation",
       "claude-code.turn",
     ]);
+    const resourceAttrs = Object.fromEntries(
+      posted[1].resourceSpans[0].resource.attributes.map((a: any) => [
+        a.key,
+        a.value.stringValue,
+      ]),
+    );
+    expect(resourceAttrs["agent.name"]).toBe("claude-code");
+  });
+
+  it("honors configured agentName and SOFTPROBE_AGENT_NAME on hook resource attributes", async () => {
+    const home = await makeTempDir();
+    const posted: any[] = [];
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      posted.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 200 });
+    });
+
+    await runHook(
+      { agent: "auto" },
+      JSON.stringify({
+        hook_event_name: "UserPromptSubmit",
+        session_id: "claude-sess-agent-attr",
+        prompt: "Hello",
+      }),
+      {
+        fetch: fetchMock,
+        env: {
+          INGESTION_KEY: "spk_claude_ws",
+          SOFTPROBE_AGENT_NAME: "coding-concierge",
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:8787/api/thelake/v1/traces",
+        },
+        homeDir: home,
+      },
+    );
+
+    const resourceAttrs = Object.fromEntries(
+      posted[0].resourceSpans[0].resource.attributes.map((a: any) => [
+        a.key,
+        a.value.stringValue,
+      ]),
+    );
+    expect(resourceAttrs["agent.name"]).toBe("coding-concierge");
   });
 });

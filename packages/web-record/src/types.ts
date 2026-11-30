@@ -31,7 +31,7 @@ export type Tags = {
 };
 
 export type WebRecordCredentials = {
-  /** Agent-owned Ingestion Key. */
+  /** Workspace Ingestion Key (or legacy Agent Ingestion Key). */
   ingestionKey?: string;
   /** @deprecated Use `otlp.tracesEndpoint` or `otlp.endpoint`. */
   otlpEndpoint?: string;
@@ -40,6 +40,7 @@ export type WebRecordCredentials = {
   environment?: string;
   userId?: string;
   serviceName?: string;
+  agentName?: string;
 };
 
 export type HttpBodyCaptureRoute = {

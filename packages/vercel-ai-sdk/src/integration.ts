@@ -34,6 +34,7 @@ export type SoftprobeVercelAiSdkIntegrationOptions = {
   otlp?: SoftprobeClientOptions["otlp"];
   resourceAttributes?: SoftprobeClientOptions["resourceAttributes"];
   serviceName?: string;
+  agentName?: string;
   environment?: string;
   spanExporter?: SoftprobeClientOptions["spanExporter"];
   useSimpleProcessor?: SoftprobeClientOptions["useSimpleProcessor"];
@@ -877,6 +878,7 @@ function resolveDefaultClient(
   if (options.tracer) return undefined;
   try {
     const serviceName = options.serviceName?.trim();
+    const agentName = options.agentName?.trim();
     return SoftprobeClient.fromEnv({
       ...(options.ingestionKey !== undefined
         ? { ingestionKey: options.ingestionKey }
@@ -887,6 +889,7 @@ function resolveDefaultClient(
         ? { resourceAttributes: options.resourceAttributes }
         : {}),
       ...(serviceName ? { serviceName } : {}),
+      ...(agentName ? { agentName } : {}),
       ...(options.environment !== undefined
         ? { environment: options.environment }
         : {}),
