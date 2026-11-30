@@ -169,5 +169,7 @@ describe("@softprobe/opencode-blackbox", () => {
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("zero-instrumentation UI-only");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("do not poll `whoami`");
     expect(BLACKBOX_SYSTEM_PROMPT).toContain("opencode-softprobe.json");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("SOFTPROBE_AGENT_NAME");
+    expect(BLACKBOX_SYSTEM_PROMPT).toContain("list_ingestion_keys");
   });
 });

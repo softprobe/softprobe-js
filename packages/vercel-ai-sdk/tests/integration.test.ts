@@ -155,6 +155,7 @@ describe("createSoftprobeObservationAttributes", () => {
     const telemetry = initVercelAiTelemetry({
       ingestionKey: "spk_test_semconv",
       serviceName: "travel-concierge-agent",
+      agentName: "concierge-agent",
       otlp: {
         tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
         protocol: "http/protobuf",
@@ -202,6 +203,9 @@ describe("createSoftprobeObservationAttributes", () => {
       for (const span of spans) {
         expect(span.resource.attributes["service.name"]).toBe(
           "travel-concierge-agent",
+        );
+        expect(span.resource.attributes["agent.name"]).toBe(
+          "concierge-agent",
         );
         expect(span.resource.attributes["deployment.environment.name"]).toBe(
           "staging",

@@ -287,6 +287,21 @@ describe("RecordSdk", () => {
     });
   });
 
+  it("forwards agentName to the browser runtime", () => {
+    RecordSdk.init({
+      ingestionKey: "staging-key",
+      serviceName: "travel-ota-web",
+      agentName: "checkout-bot",
+      otlp: { tracesEndpoint: "https://collector.example.test/v1/traces" },
+      manual: true,
+    });
+
+    expect(testState.runtimeOptions).toMatchObject({
+      serviceName: "travel-ota-web",
+      agentName: "checkout-bot",
+    });
+  });
+
   it("keeps a generated session id in the tab and supports session switches", async () => {
     const options = {
       ingestionKey: "agent-key",

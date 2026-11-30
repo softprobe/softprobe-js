@@ -14,6 +14,7 @@ export type HookTelemetryConfig = {
   readonly ingestionKey: string;
   readonly otlpEndpoint: string;
   readonly serviceName?: string;
+  readonly agentName?: string;
   readonly environment?: string;
 };
 
@@ -120,12 +121,20 @@ export async function resolveHookTelemetryConfig(
           : typeof raw.explorerUrl === "string"
             ? normalizeOtlpEndpoint(raw.explorerUrl)
             : normalizeOtlpEndpoint(env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT);
+      const envAgentName = env.SOFTPROBE_AGENT_NAME?.trim();
+      const rawAgentName =
+        typeof raw.agentName === "string" && raw.agentName.trim()
+          ? raw.agentName.trim()
+          : typeof raw.agent_name === "string" && raw.agent_name.trim()
+            ? raw.agent_name.trim()
+            : envAgentName;
       return {
         ingestionKey: key,
         otlpEndpoint: endpoint,
         ...(typeof raw.serviceName === "string" && raw.serviceName.trim()
           ? { serviceName: raw.serviceName.trim() }
           : {}),
+        ...(rawAgentName ? { agentName: rawAgentName } : {}),
         ...(typeof raw.environment === "string" && raw.environment.trim()
           ? { environment: raw.environment.trim() }
           : {}),
@@ -143,11 +152,18 @@ export async function resolveHookTelemetryConfig(
   ).trim();
   if (!envKey) return null;
 
+  const envServiceName = (env.OTEL_SERVICE_NAME ?? env.SOFTPROBE_SERVICE_NAME ?? "").trim();
+  const envAgentName = (env.SOFTPROBE_AGENT_NAME ?? "").trim();
+  const envEnvironment = (env.SOFTPROBE_ENVIRONMENT ?? "").trim();
+
   return {
     ingestionKey: envKey,
     otlpEndpoint: normalizeOtlpEndpoint(
       env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT ?? env.OTEL_EXPORTER_OTLP_ENDPOINT,
     ),
+    ...(envServiceName ? { serviceName: envServiceName } : {}),
+    ...(envAgentName ? { agentName: envAgentName } : {}),
+    ...(envEnvironment ? { environment: envEnvironment } : {}),
   };
 }
 
@@ -244,11 +260,12 @@ export async function runHook(
   const ts = nowNs();
   const spans: OtlpSpan[] = [];
 
+  const effectiveAgentName = config.agentName ?? config.serviceName ?? agent;
   const baseAttrs = (obsType: string): OtlpKeyValue[] => [
     strAttr("sp.session.id", sessionId),
     strAttr("gen_ai.conversation.id", sessionId),
     strAttr("sp.observation.type", obsType),
-    strAttr("gen_ai.agent.name", config.serviceName ?? agent),
+    strAttr("gen_ai.agent.name", effectiveAgentName),
   ];
 
   const evLower = eventName.toLowerCase();
@@ -402,6 +419,7 @@ export async function runHook(
 
   const resourceAttrs: OtlpKeyValue[] = [
     strAttr("service.name", config.serviceName ?? agent),
+    strAttr("agent.name", effectiveAgentName),
     ...(config.environment ? [strAttr("deployment.environment.name", config.environment)] : []),
   ];
 

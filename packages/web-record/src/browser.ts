@@ -59,6 +59,7 @@ export function autoInitFromScript(
   const options: WebRecordInitOptions = {
     ingestionKey,
     ...(script.dataset.serviceName?.trim() ? { serviceName: script.dataset.serviceName.trim() } : {}),
+    ...(script.dataset.agentName?.trim() ? { agentName: script.dataset.agentName.trim() } : {}),
     ...(script.dataset.environment?.trim() ? { environment: script.dataset.environment.trim() } : {}),
     ...(captureSemanticActions !== undefined ? { captureSemanticActions } : {}),
     ...(inputCapture !== undefined ? { inputCapture } : {}),

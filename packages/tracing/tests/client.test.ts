@@ -237,6 +237,55 @@ describe("SoftprobeClient configuration", () => {
       }
     }
   });
+
+  it("emits agent.name resource attribute from options, SOFTPROBE_AGENT_NAME, and OTEL_RESOURCE_ATTRIBUTES", async () => {
+    const exporter = new InMemorySpanExporter();
+    const directClient = new SoftprobeClient({
+      ingestionKey: "spk_direct",
+      serviceName: "travel-api",
+      agentName: "concierge-agent",
+      spanExporter: exporter,
+      useSimpleProcessor: true,
+      registerProvider: false,
+    });
+    directClient.startObservation({ name: "direct-agent", asType: "span" }).end();
+    await directClient.forceFlush();
+    expect(exporter.getFinishedSpans()[0]?.resource.attributes).toMatchObject({
+      "service.name": "travel-api",
+      "agent.name": "concierge-agent",
+    });
+    await directClient.shutdown();
+
+    const prevAgentName = process.env.SOFTPROBE_AGENT_NAME;
+    const prevKey = process.env.INGESTION_KEY;
+    const prevService = process.env.OTEL_SERVICE_NAME;
+    process.env.INGESTION_KEY = "spk_env";
+    process.env.OTEL_SERVICE_NAME = "billing-api";
+    process.env.SOFTPROBE_AGENT_NAME = "refund-agent";
+    const envExporter = new InMemorySpanExporter();
+    let envClient: SoftprobeClient | undefined;
+    try {
+      envClient = SoftprobeClient.fromEnv({
+        spanExporter: envExporter,
+        useSimpleProcessor: true,
+        registerProvider: false,
+      });
+      envClient.startObservation({ name: "env-agent", asType: "span" }).end();
+      await envClient.forceFlush();
+      expect(envExporter.getFinishedSpans()[0]?.resource.attributes).toMatchObject({
+        "service.name": "billing-api",
+        "agent.name": "refund-agent",
+      });
+    } finally {
+      await envClient?.shutdown();
+      if (prevAgentName === undefined) delete process.env.SOFTPROBE_AGENT_NAME;
+      else process.env.SOFTPROBE_AGENT_NAME = prevAgentName;
+      if (prevKey === undefined) delete process.env.INGESTION_KEY;
+      else process.env.INGESTION_KEY = prevKey;
+      if (prevService === undefined) delete process.env.OTEL_SERVICE_NAME;
+      else process.env.OTEL_SERVICE_NAME = prevService;
+    }
+  });
 });
 
 describe("historical timestamps", () => {

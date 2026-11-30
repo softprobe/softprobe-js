@@ -59,6 +59,28 @@ it("adds explicit resource attributes to browser spans", async () => {
   });
 });
 
+it("adds agent.name resource attribute when agentName is configured", async () => {
+  const memoryExporter = new InMemorySpanExporter();
+  runtime = createBrowserRuntime(
+    {
+      ingestionKey: "agent-key",
+      otlpEndpoint: "https://collector.example.test/v1/traces",
+      serviceName: "travel-ota-web",
+      agentName: "checkout-bot",
+    },
+    createWebSessionState("journey-agent"),
+    memoryExporter,
+  );
+  exporter = memoryExporter;
+  runtime.tracer.startSpan("agent-attr").end();
+  await runtime.forceFlush();
+
+  expect(memoryExporter.getFinishedSpans()[0]?.resource.attributes).toMatchObject({
+    "service.name": "travel-ota-web",
+    "agent.name": "checkout-bot",
+  });
+});
+
 it("sends browser spans to the direct OTLP endpoint with configured headers", async () => {
   const requests: Array<{ url: string; headers: Headers }> = [];
   const originalFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

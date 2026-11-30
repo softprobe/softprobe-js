@@ -122,6 +122,13 @@ export async function loadSoftprobeCredentials(
           fileCreds.resourceAttributes ?? {},
           "service.name",
         );
+      const hasFileAgentName =
+        rawObject.agentName !== undefined ||
+        rawObject.agent_name !== undefined ||
+        Object.prototype.hasOwnProperty.call(
+          fileCreds.resourceAttributes ?? {},
+          "agent.name",
+        );
       const hasFileSessionId =
         rawObject.sessionId !== undefined || rawObject.session_id !== undefined;
       const hasFileUserId =
@@ -143,6 +150,9 @@ export async function loadSoftprobeCredentials(
         serviceName: hasFileServiceName
           ? fileCreds.serviceName
           : envDefaults.serviceName,
+        agentName: hasFileAgentName
+          ? fileCreds.agentName
+          : envDefaults.agentName,
         sessionId: hasFileSessionId
           ? fileCreds.sessionId
           : envDefaults.sessionId,

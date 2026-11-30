@@ -137,4 +137,79 @@ describe("runInit", () => {
       "INGESTION_KEY=spk_from_bootstrap\n",
     );
   });
+
+  it("supports workspace-scoped bootstrap_project responses without agentId", async () => {
+    const dir = await makeTempDir();
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "travel-ota" }), "utf8");
+
+    const realFetch = globalThis.fetch;
+    const fetchMock = vi.fn<FetchLike>(async (input, init) => {
+      const url = String(input);
+      if (url === "https://explorer.softprobe.ai/oauth/register") {
+        return new Response(JSON.stringify({ client_id: "client_ws" }), { status: 201 });
+      }
+      if (url === "https://explorer.softprobe.ai/oauth/token") {
+        return new Response(JSON.stringify({ access_token: "mcp_ws_jwt" }), { status: 200 });
+      }
+      if (url === "https://explorer.softprobe.ai/mcp") {
+        const rpc = JSON.parse(String(init?.body)) as { id: string };
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              isError: false,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    workspaceId: "ws-default",
+                    keyId: "key-default",
+                    agentName: "travel-ota",
+                    ingestionKey: "spk_workspace_default",
+                    envVar: "INGESTION_KEY",
+                    otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+                  }),
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const openUrl = vi.fn(async (authUrl: string) => {
+      const parsed = new URL(authUrl);
+      const callbackUrl = new URL(parsed.searchParams.get("redirect_uri")!);
+      callbackUrl.searchParams.set("code", "auth_ws_xyz");
+      callbackUrl.searchParams.set("state", parsed.searchParams.get("state")!);
+      await realFetch(callbackUrl.toString());
+      return true;
+    });
+
+    const result = await runInit(
+      {
+        cwd: dir,
+        explorerUrl: "https://explorer.softprobe.ai" as ExplorerUrl,
+        envFile: ".env",
+        openBrowser: true,
+      },
+      { fetch: fetchMock, openUrl, log: () => {} },
+    );
+
+    expect(result).toEqual({
+      projectName: "travel-ota",
+      explorerUrl: "https://explorer.softprobe.ai",
+      envPath: path.join(dir, ".env"),
+      ingestionKey: "spk_workspace_default",
+      source: "oauth",
+      envAction: "created",
+      workspaceId: "ws-default",
+      keyId: "key-default",
+      agentName: "travel-ota",
+      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+    });
+  });
 });

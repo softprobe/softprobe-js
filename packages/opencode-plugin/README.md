@@ -35,6 +35,7 @@ Create `opencode-softprobe.json` in the OpenCode / spcode global config director
 ```json
 {
   "ingestionKey": "<Ingestion Key>",
+  "agentName": "opencode",
   "otlp": {
     "tracesEndpoint": "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
     "protocol": "http/protobuf"

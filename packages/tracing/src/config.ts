@@ -18,6 +18,7 @@ export type ResolvedSoftprobeConfig = {
   sessionId?: string;
   userId?: string;
   serviceName?: string;
+  agentName?: string;
 };
 
 export class MissingSoftprobeCredentialsError extends Error {
@@ -175,6 +176,10 @@ export function resolveSoftprobeConfigFromEnv(
     asNonEmptyString(env.SOFTPROBE_SERVICE_NAME) ??
     asNonEmptyString(env.SOFTPROBE_AGENT_NAME);
   if (serviceName) resourceAttributes["service.name"] = serviceName;
+  const agentName =
+    asNonEmptyString(env.SOFTPROBE_AGENT_NAME) ??
+    asNonEmptyString(resourceAttributes["agent.name"]);
+  if (agentName) resourceAttributes["agent.name"] = agentName;
   const environment =
     asNonEmptyString(resourceAttributes["deployment.environment.name"]) ??
     asNonEmptyString(env.SOFTPROBE_ENVIRONMENT);
@@ -190,6 +195,7 @@ export function resolveSoftprobeConfigFromEnv(
     sessionId: asNonEmptyString(env.SOFTPROBE_SESSION_ID),
     userId: asNonEmptyString(env.SOFTPROBE_USER_ID),
     serviceName,
+    ...(agentName ? { agentName } : {}),
   };
 }
 
@@ -229,12 +235,24 @@ export function resolveSoftprobeConfigFromObject(
     deriveOtlpEndpoint(endpoint ?? DEFAULT_THELAKE_BASE_URL);
   const protocol = validateOtlpProtocol(rawOtlp.protocol);
   const otlpHeaders = headersFromObject(rawOtlp.headers);
-  const resourceAttributes = resourceAttributesFromObject(
+  const rawResourceAttributes = resourceAttributesFromObject(
     obj.resourceAttributes ?? obj.resource_attributes,
   );
   const serviceName =
     asNonEmptyString(obj.serviceName ?? obj.service_name) ??
-    asNonEmptyString(resourceAttributes?.["service.name"]);
+    asNonEmptyString(rawResourceAttributes?.["service.name"]);
+  const agentName =
+    asNonEmptyString(obj.agentName ?? obj.agent_name) ??
+    asNonEmptyString(rawResourceAttributes?.["agent.name"]);
+  const resourceAttributes: ResourceAttributes | undefined =
+    rawResourceAttributes || agentName
+      ? {
+          ...(rawResourceAttributes ?? {}),
+          ...(agentName && rawResourceAttributes?.["agent.name"] === undefined
+            ? { "agent.name": agentName }
+            : {}),
+        }
+      : undefined;
   const environment =
     asNonEmptyString(resourceAttributes?.["deployment.environment.name"]) ??
     asNonEmptyString(obj.environment);
@@ -254,5 +272,6 @@ export function resolveSoftprobeConfigFromObject(
     sessionId: asNonEmptyString(obj.sessionId ?? obj.session_id),
     userId: asNonEmptyString(obj.userId ?? obj.user_id),
     serviceName,
+    ...(agentName ? { agentName } : {}),
   };
 }

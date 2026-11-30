@@ -29,7 +29,9 @@ export type CliCommand =
 
 export type BootstrapProjectResult = {
   readonly workspaceId: string;
-  readonly agentId: string;
+  readonly agentId?: string;
+  readonly keyId?: string;
+  readonly agentName?: string;
   readonly ingestionKey: IngestionKey;
   readonly otlpEndpoint: string;
 };
@@ -43,6 +45,8 @@ export type InitResult = {
   readonly envAction: "created" | "updated" | "unchanged";
   readonly workspaceId?: string;
   readonly agentId?: string;
+  readonly keyId?: string;
+  readonly agentName?: string;
   readonly otlpEndpoint?: string;
 };
 

@@ -45,7 +45,7 @@ With only `ingestionKey`, `RecordSdk.init()` enables these defaults:
 - Masks all browser input elements (`maskAllInputs: true`).
 - Adopts application session IDs automatically from `sessionStorage`, `/sessions/:id` request paths, or `/sessions` JSON responses when `sessionId` is omitted.
 
-Replace `<Ingestion Key>` with the Agent's ingest-only key (`spk_...`). Browser code cannot read server environment variables; pass `otlp` and `resourceAttributes` directly to `RecordSdk.init` or provide JSON in `data-softprobe-options`. The key is visible in browser code, so never use a user password, cookie, or account token.
+Replace `<Ingestion Key>` with the workspace's ingest-only key (`spk_...`). Browser code cannot read server environment variables; pass `otlp` and `resourceAttributes` directly to `RecordSdk.init` or provide JSON in `data-softprobe-options`. The key is visible in browser code, so never use a user password, cookie, or account token.
 
 ## Optional route filtering and custom redaction
 

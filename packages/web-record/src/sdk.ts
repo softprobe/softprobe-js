@@ -59,6 +59,7 @@ export class RecordSdk implements WebRecordController {
   private readonly sessionIdStorageKey: string;
   private readonly intervalMs: number;
   private readonly serviceName?: string;
+  private readonly agentName?: string;
   private readonly environment?: string;
   private readonly userId?: string;
   private readonly maskAllInputs: boolean;
@@ -126,6 +127,7 @@ export class RecordSdk implements WebRecordController {
     this._sessionId = getOrCreateSessionId(explicitSessionId, this.sessionIdStorageKey);
     this.intervalMs = Math.max(options.interval ?? 5000, 5000);
     this.serviceName = options.serviceName;
+    this.agentName = options.agentName;
     this.environment = options.environment;
     this.userId = options.userId;
     this.captureSemanticActions = options.captureSemanticActions === true;
@@ -161,6 +163,7 @@ export class RecordSdk implements WebRecordController {
           otlpEndpoint: this.otlpEndpoint,
           otlpHeaders: this.otlpHeaders,
           serviceName: this.serviceName,
+          agentName: this.agentName,
           environment: this.environment,
           resourceAttributes: this.resourceAttributes,
           apiOrigins: this.apiOrigins,
@@ -228,6 +231,7 @@ export class RecordSdk implements WebRecordController {
         environment: options.environment,
         userId: options.userId,
         serviceName: options.serviceName ?? "softprobe-web",
+        agentName: options.agentName,
       });
       return new RecordSdk({
         ...options,
@@ -238,6 +242,7 @@ export class RecordSdk implements WebRecordController {
         environment: resolved.environment,
         userId: resolved.userId,
         serviceName: resolved.serviceName,
+        agentName: resolved.agentName,
         enabled: true,
       });
     } catch (err) {

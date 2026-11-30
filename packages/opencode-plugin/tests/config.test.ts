@@ -186,6 +186,30 @@ describe("loadSoftprobeCredentials", () => {
     expect(creds.resourceAttributes?.["deployment.environment.name"]).toBe("staging");
   });
 
+  it("loads agentName from SOFTPROBE_AGENT_NAME and config file", async () => {
+    delete process.env.INGESTION_KEY;
+    process.env.INGESTION_KEY = "ws-key";
+    process.env.OTEL_SERVICE_NAME = "opencode";
+    process.env.SOFTPROBE_AGENT_NAME = "coder-agent";
+
+    const envCreds = await loadSoftprobeCredentials("/nonexistent/path.json");
+    expect(envCreds.agentName).toBe("coder-agent");
+    expect(envCreds.resourceAttributes?.["agent.name"]).toBe("coder-agent");
+
+    const dir = await mkdtemp(join(tmpdir(), "sp-oc-agent-"));
+    const filePath = join(dir, "opencode-softprobe.json");
+    await writeFile(
+      filePath,
+      JSON.stringify({
+        ingestionKey: "file-ws-key",
+        agentName: "file-coder-agent",
+      }),
+    );
+    const fileCreds = await loadSoftprobeCredentials(filePath);
+    expect(fileCreds.agentName).toBe("file-coder-agent");
+    expect(fileCreds.resourceAttributes?.["agent.name"]).toBe("file-coder-agent");
+  });
+
   it("throws when credentials are missing", async () => {
     delete process.env.INGESTION_KEY;
     delete process.env.SOFTPROBE_BASE_URL;
