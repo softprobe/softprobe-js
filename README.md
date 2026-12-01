@@ -50,3 +50,17 @@ For the package map and release verification checklist, see
 Requires a Trusted Publisher on **each** package pointing at this repo and
 workflow filename exactly `release.yml` (case-sensitive). Configurations
 created after 2026-05-20 must also allow the publish action.
+
+When adding a **brand-new package** to the workspace, perform its first publish
+manually once from a workstation before cutting a GitHub release (npm Trusted
+Publishing cannot be configured until the package exists on npm, and
+`publishConfig.provenance` blocks local publishes unless explicitly bypassed):
+
+```bash
+npm ci && npm run build
+cd packages/<new-package>
+npm publish --access public --provenance=false
+```
+
+Then configure the Trusted Publisher (`softprobe/softprobe-js`, `release.yml`)
+for that package on npmjs.com before tagging the release.
