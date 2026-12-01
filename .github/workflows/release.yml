@@ -75,7 +75,33 @@ jobs:
       - name: Build packages
         run: npm run build
 
+      - name: Preflight npm registry bootstrap check
+        run: |
+          missing=0
+          for dir in \
+            packages/tracing \
+            packages/langchain \
+            packages/vercel-ai-sdk \
+            packages/opencode-plugin \
+            packages/opencode-blackbox \
+            packages/blackbox \
+            packages/react-native \
+            packages/web-record \
+            packages/e2e
+          do
+            pkg_name=$(node -p "require('./${dir}/package.json').name")
+            if ! view_out=$(npm view "${pkg_name}" version 2>&1); then
+              echo "::error::${pkg_name} (${dir}) failed registry lookup (${view_out}). If this package has never been published, OIDC Trusted Publishing requires an initial publish + Trusted Publisher setup on npmjs.com first. Bootstrap once with: npm ci && npm run build && (cd ${dir} && npm publish --access public --provenance=false)"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
       - name: Publish to npm (OIDC Trusted Publishing)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           # tracing first — dependents pin @softprobe/tracing=$VERSION above
           # Do not set NODE_AUTH_TOKEN — empty/token auth blocks OIDC Trusted Publishing.
@@ -90,7 +116,13 @@ jobs:
             packages/web-record \
             packages/e2e
           do
-            echo "Publishing ${dir}..."
+            pkg_name=$(node -p "require('./${dir}/package.json').name")
+            published=$(npm view "${pkg_name}@${VERSION}" version 2>/dev/null || true)
+            if [ "$published" = "$VERSION" ]; then
+              echo "Skipping ${pkg_name}@${VERSION} (already published)."
+              continue
+            fi
+            echo "Publishing ${dir} (${pkg_name}@${VERSION})..."
             (cd "$dir" && npm publish --access public)
           done
 
