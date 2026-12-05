@@ -21,6 +21,7 @@ import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import {
   SP_REPLAY_SIG_HEADER,
   SoftprobeClient,
+  buildOutgoingSoftprobeHeaders,
   createSoftprobeSpanProcessor,
   decodeSpTraceState,
   encodeSpTraceState,
@@ -683,14 +684,16 @@ describe("PR 1a unified propagation & OTel coexistence", () => {
     const webHeaders = new Headers({
       traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
       tracestate: "sp=mode:replay;tid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;rid:replay-web-1;sid:1111111111111111",
-      baggage: "sp.session.id=sess_web_headers_1",
+      baggage: "tenant=acme,region=us,sp.session.id=sess_web_headers_1",
       "X-SP-Replay-Sig": "v1.k1.1900000000.sig_web",
     });
 
     let outbound: Record<string, string> = {};
+    let outboundOverride: Record<string, string> = {};
     await withExtractedHeaders(webHeaders, async () => {
       await client.withObservation({ name: "nextjs.route" }, async () => {
         outbound = injectTraceHeaders();
+        outboundOverride = injectTraceHeaders({ baggage: "tenant=override" });
       });
     });
 
@@ -726,6 +729,132 @@ describe("PR 1a unified propagation & OTel coexistence", () => {
     expect(span.attributes["sp.session.id"]).toBe("sess_web_headers_1");
     expect(span.attributes["sp.replay.id"]).toBe("replay-web-1");
     expect(outbound[SP_REPLAY_SIG_HEADER]).toBe("v1.k1.1900000000.sig_web");
+    // Inbound non-session customer baggage (tenant=acme, region=us) MUST be forwarded
+    // by `injectTraceHeaders()` with exact members, while explicit outbound headers take precedence.
+    const outboundMembers = (outbound.baggage ?? "").split(",");
+    expect(outboundMembers).toContain("sp.session.id=sess_web_headers_1");
+    expect(outboundMembers).toContain("tenant=acme");
+    expect(outboundMembers).toContain("region=us");
+    const overrideMembers = (outboundOverride.baggage ?? "").split(",");
+    expect(overrideMembers).toContain("tenant=override");
+    expect(overrideMembers).not.toContain("tenant=acme");
+    expect(overrideMembers).toContain("region=us");
+    expect(overrideMembers).toContain("sp.session.id=sess_web_headers_1");
+
+    // Percent-encoded non-ASCII / space / double-encoded keys MUST decode once & re-encode to
+    // pure ASCII (never crashing Node http.request with ERR_INVALID_CHAR or double-decoding),
+    // and W3C 180-member / 4096B-per-member / 8192B-total limits MUST retain `sp.session.id` first.
+    let encodedOut: Record<string, string> = {};
+    let truncatedBytesOut: Record<string, string> = {};
+    let truncatedCountOut: Record<string, string> = {};
+    let traceOnlyWrapOut: Record<string, string> = {};
+    let deletedCtxInjectOut: Record<string, string> = {};
+    let activeCtxBaggageOut: Record<string, string> = {};
+    let defaultAutoPatchOut: ReturnType<typeof buildOutgoingSoftprobeHeaders> = {};
+    const hugeList = Array.from({ length: 200 }, (_, i) => `k${i}=${"v".repeat(60)}`).join(",");
+    const shortList200 = Array.from({ length: 200 }, (_, i) => `s${i}=1`).join(",");
+    const oversizedMember = `huge=${"x".repeat(4200)}`;
+    await withExtractedHeaders(
+      {
+        baggage: `%E7%A7%9F=1,a%20b=2,a%2541=3,tenant=acme,sp.session.id=sess_enc_1`,
+      },
+      async () => {
+        encodedOut = injectTraceHeaders();
+        defaultAutoPatchOut = buildOutgoingSoftprobeHeaders();
+
+        // 2类 ①: Trace-only customer propagator wrapped with `wrapPropagator` MUST NOT leak
+        // customer's in-process OTel baggage (`secret=xyz`) even when present on `ctx`.
+        const wrappedTraceOnly = wrapPropagator({
+          fields: () => ["traceparent"],
+          extract: (c) => c,
+          inject: () => {},
+        });
+        const ctxWithSecret = propagation.setBaggage(
+          ROOT_CONTEXT,
+          propagation.createBaggage({ secret: { value: "xyz" } }),
+        );
+        wrappedTraceOnly.inject(ctxWithSecret, traceOnlyWrapOut, {
+          set(c, k, v) {
+            c[k] = v;
+          },
+        });
+
+        // Explicit `deleteBaggage` on `ctx` passed to `injectTraceHeaders(h, ctx)` MUST NOT
+        // resurrect deleted customer baggage (`tenant=acme`) from ALS.
+        const deletedCtx = propagation.deleteBaggage(ctxWithSecret);
+        deletedCtxInjectOut = injectTraceHeaders(undefined, deletedCtx);
+
+        // 2类 ②: `injectTraceHeaders()` without explicit `ctx` merges `context.active()` baggage
+        // on top of ALS (parity with origin/main).
+        const cm = new TestAsyncLocalStorageContextManager().enable();
+        context.setGlobalContextManager(cm);
+        try {
+          const activeWithOverride = propagation.setBaggage(
+            ROOT_CONTEXT,
+            propagation.createBaggage({
+              tenant: { value: "from_active" },
+              activeOnly: { value: "ok" },
+            }),
+          );
+          context.with(activeWithOverride, () => {
+            activeCtxBaggageOut = injectTraceHeaders();
+          });
+        } finally {
+          context.disable();
+        }
+      },
+    );
+    const encMembers = (encodedOut.baggage ?? "").split(",");
+    expect(encMembers).toEqual([
+      "sp.session.id=sess_enc_1",
+      "%E7%A7%9F=1",
+      "a%20b=2",
+      "a%2541=3",
+      "tenant=acme",
+    ]);
+    // Pure ASCII check (all bytes <= 0x7f)
+    expect(/^[\x20-\x7e]+$/.test(encodedOut.baggage ?? "")).toBe(true);
+    // Global auto-patch (`forwardAllBaggage: false` default) only emits `sp.session.id`
+    expect(defaultAutoPatchOut.baggage).toBe("sp.session.id=sess_enc_1");
+    // Trace-only wrapped propagator only emits `sp.session.id`, never leaking `secret=xyz`
+    expect(traceOnlyWrapOut.baggage).toBe("sp.session.id=sess_enc_1");
+    // Deleted customer baggage on explicit `ctx` is NOT resurrected from ALS
+    expect(deletedCtxInjectOut.baggage).toBe("sp.session.id=sess_enc_1");
+    // `context.active()` baggage merges on top of ALS when `ctx` omitted
+    const activeMembers = (activeCtxBaggageOut.baggage ?? "").split(",");
+    expect(activeMembers).toContain("sp.session.id=sess_enc_1");
+    expect(activeMembers).toContain("tenant=from_active");
+    expect(activeMembers).toContain("activeOnly=ok");
+    expect(activeMembers).not.toContain("tenant=acme");
+
+    // W3C 8192-byte total limit & 4096-byte single-member limit
+    await withExtractedHeaders(
+      {
+        baggage: `${oversizedMember},${hugeList},sp.session.id=sess_keep_first`,
+      },
+      async () => {
+        truncatedBytesOut = injectTraceHeaders();
+      },
+    );
+    const truncHeader = truncatedBytesOut.baggage ?? "";
+    const truncMembers = truncHeader.split(",");
+    expect(truncMembers[0]).toBe("sp.session.id=sess_keep_first");
+    expect(truncMembers.length).toBeLessThanOrEqual(180);
+    expect(Buffer.byteLength(truncHeader, "utf8")).toBeLessThanOrEqual(8192);
+    expect(truncHeader).not.toContain("huge=");
+
+    // W3C 180-member count limit (200 short entries well under 8192 bytes)
+    await withExtractedHeaders(
+      {
+        baggage: `${shortList200},sp.session.id=sess_keep_180`,
+      },
+      async () => {
+        truncatedCountOut = injectTraceHeaders();
+      },
+    );
+    const countMembers = (truncatedCountOut.baggage ?? "").split(",");
+    expect(countMembers).toHaveLength(180);
+    expect(countMembers[0]).toBe("sp.session.id=sess_keep_180");
     const rawArrSpan = exporter
       .getFinishedSpans()
       .find((s) => s.name === "raw.array.route")!;

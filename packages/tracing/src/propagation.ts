@@ -463,6 +463,10 @@ function parseTraceparentHeader(
   };
 }
 
+const BAGGAGE_MAX_MEMBERS = 180;
+const BAGGAGE_MAX_MEMBER_BYTES = 4096;
+const BAGGAGE_MAX_TOTAL_BYTES = 8192;
+
 function parseBaggageEntries(
   raw: string | undefined,
 ): Record<string, string> {
@@ -475,9 +479,16 @@ function parseBaggageEntries(
     const pair = semiIdx >= 0 ? trimmed.slice(0, semiIdx).trim() : trimmed;
     const eqIdx = pair.indexOf("=");
     if (eqIdx <= 0) continue;
-    const key = pair.slice(0, eqIdx).trim();
+    const rawKey = pair.slice(0, eqIdx).trim();
     const rawVal = pair.slice(eqIdx + 1).trim();
-    if (!key || !rawVal) continue;
+    if (!rawKey || !rawVal) continue;
+    let key = rawKey;
+    try {
+      key = decodeURIComponent(rawKey).trim();
+    } catch {
+      key = rawKey;
+    }
+    if (!key) continue;
     try {
       out[key] = decodeURIComponent(rawVal);
     } catch {
@@ -795,6 +806,15 @@ export interface OutgoingSoftprobeHeaders {
 export function buildOutgoingSoftprobeHeaders(options?: {
   ctx?: Context;
   existingTracestate?: string | readonly string[];
+  /**
+   * When true (used by {@link injectTraceHeaders}), forward all non-session baggage
+   * entries (from explicit `ctx` if supplied, otherwise ALS + `context.active()`),
+   * percent-encoded and bounded by W3C limits (180 members / 4096B / 8192B).
+   * Defaults to `false` so global HTTP/fetch auto-patches (`@softprobe/vercel-ai-sdk`)
+   * and `wrapPropagator` only emit `sp.session.id` — never leaking customer in-process
+   * OTel baggage when the customer chose a trace-only propagator or called `deleteBaggage`.
+   */
+  forwardAllBaggage?: boolean;
 }): OutgoingSoftprobeHeaders {
   const als = getSoftprobeAlsState();
   const spanCtx = resolveActiveOutboundSpanContext(options?.ctx);
@@ -868,9 +888,77 @@ export function buildOutgoingSoftprobeHeaders(options?: {
       sessionId = undefined;
     }
   }
-  const baggage = sessionId
-    ? `${BAGGAGE_SESSION_KEY}=${encodeURIComponent(sessionId)}`
-    : undefined;
+  const baggageMap = new Map<string, string>();
+  const addBaggageEntry = (rawKey: string, rawVal: string): void => {
+    // Both `als.baggageEntries` (via `parseBaggageEntries`) and OTel `getAllEntries()`
+    // already hold once-decoded keys and values — do NOT decode a second time.
+    const key = rawKey.trim();
+    const val = rawVal.trim();
+    if (!key || !val) return;
+    if (key === BAGGAGE_SESSION_KEY) {
+      const valid = normalizeValidSessionId(val);
+      if (valid) baggageMap.set(key, valid);
+      return;
+    }
+    baggageMap.set(key, val);
+  };
+
+  if (options?.forwardAllBaggage) {
+    if (options.ctx) {
+      // Explicit OTel `ctx` is authoritative so `propagation.deleteBaggage(ctx)` is respected.
+      const ctxBaggage = propagation.getBaggage(options.ctx);
+      if (ctxBaggage) {
+        for (const [key, entry] of ctxBaggage.getAllEntries()) {
+          if (entry.value) addBaggageEntry(key, entry.value);
+        }
+      }
+    } else {
+      for (const [key, value] of Object.entries(als.baggageEntries)) {
+        addBaggageEntry(key, value);
+      }
+      // Also merge customer baggage from `context.active()` (active context takes precedence).
+      const activeBaggage = propagation.getBaggage(context.active());
+      if (activeBaggage) {
+        for (const [key, entry] of activeBaggage.getAllEntries()) {
+          if (entry.value) addBaggageEntry(key, entry.value);
+        }
+      }
+    }
+  }
+
+  // Always serialize `sp.session.id` first so W3C length/count truncation never drops it.
+  const orderedEntries: Array<[string, string]> = [];
+  const effectiveSession = sessionId ?? baggageMap.get(BAGGAGE_SESSION_KEY);
+  if (effectiveSession) {
+    orderedEntries.push([BAGGAGE_SESSION_KEY, effectiveSession]);
+  }
+  for (const [k, v] of baggageMap.entries()) {
+    if (k === BAGGAGE_SESSION_KEY) continue;
+    orderedEntries.push([k, v]);
+  }
+
+  const encodedMembers: string[] = [];
+  let totalBytes = 0;
+  for (const [k, v] of orderedEntries) {
+    if (encodedMembers.length >= BAGGAGE_MAX_MEMBERS) break;
+    let member: string;
+    try {
+      member = `${encodeURIComponent(k)}=${encodeURIComponent(v)}`;
+    } catch {
+      // Skip unencodable entries (e.g. lone UTF-16 surrogates).
+      continue;
+    }
+    const memberBytes = Buffer.byteLength(member, "utf8");
+    if (memberBytes > BAGGAGE_MAX_MEMBER_BYTES) continue;
+    const nextTotal =
+      totalBytes + (encodedMembers.length > 0 ? 1 : 0) + memberBytes;
+    if (nextTotal > BAGGAGE_MAX_TOTAL_BYTES) break;
+    encodedMembers.push(member);
+    totalBytes = nextTotal;
+  }
+
+  const baggage =
+    encodedMembers.length > 0 ? encodedMembers.join(",") : undefined;
 
   const replaySig =
     ctxReplaySig ?? (inheritAlsInbound ? als.inboundReplaySig : undefined);
@@ -1040,6 +1128,7 @@ export function injectTraceHeaders(
   const built = buildOutgoingSoftprobeHeaders({
     ctx,
     existingTracestate: priorTracestate,
+    forwardAllBaggage: true,
   });
 
   if (!validExistingTraceparent && built.traceparent) {
