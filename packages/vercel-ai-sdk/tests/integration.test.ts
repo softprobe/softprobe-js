@@ -1,11 +1,19 @@
 import http from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  ROOT_CONTEXT,
   context as otelContext,
   propagation as otelPropagation,
   trace as otelTrace,
+  type Context,
+  type ContextManager,
 } from "@opentelemetry/api";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
-import { SoftprobeClient, withAttributes } from "@softprobe/tracing";
+import {
+  SoftprobeClient,
+  resolveActiveOutboundSpanContext,
+  withAttributes,
+} from "@softprobe/tracing";
 import { describe, expect, it } from "vitest";
 import {
   createSoftprobeObservationAttributes,
@@ -76,7 +84,7 @@ describe("createSoftprobeObservationAttributes", () => {
 
     const server = http.createServer(async (_req, res) => {
       await Promise.resolve();
-      const spanCtx = otelTrace.getSpanContext(otelContext.active());
+      const spanCtx = resolveActiveOutboundSpanContext();
       capturedTraceId = spanCtx?.traceId;
       capturedSpanId = spanCtx?.spanId;
       capturedAttrs = createSoftprobeObservationAttributes({
@@ -108,6 +116,24 @@ describe("createSoftprobeObservationAttributes", () => {
       expect(capturedAttrs["session.id"]).toBe("ses_auto_99");
       expect(capturedAttrs["sp.session.id"]).toBe("ses_auto_99");
       expect(capturedAttrs["gen_ai.conversation.id"]).toBe("ses_auto_99");
+
+      // Also verify inbound HTTP baggage (`session.id`, `user.id`) enriches
+      // attributes under default `registerProvider: false` (NO global ContextManager!).
+      capturedAttrs = {};
+      const baggageRes = await fetch(`http://127.0.0.1:${port}/agent/api/chat`, {
+        method: "POST",
+        headers: {
+          traceparent:
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+          baggage: "session.id=ses_http_baggage_07,user.id=usr_http_baggage_07",
+        },
+      });
+      expect(baggageRes.status).toBe(200);
+      expect(capturedAttrs["session.id"]).toBe("ses_http_baggage_07");
+      expect(capturedAttrs["sp.session.id"]).toBe("ses_http_baggage_07");
+      expect(capturedAttrs["gen_ai.conversation.id"]).toBe("ses_http_baggage_07");
+      expect(capturedAttrs["user.id"]).toBe("usr_http_baggage_07");
+      expect(capturedAttrs["sp.user.id"]).toBe("usr_http_baggage_07");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await client.shutdown();
@@ -135,21 +161,47 @@ describe("createSoftprobeObservationAttributes", () => {
     expect(metadataAttrs["sp.session.id"]).toBe("conv_meta_42");
     expect(metadataAttrs["gen_ai.conversation.id"]).toBe("conv_meta_42");
 
-    const baggageCtx = otelPropagation.setBaggage(
-      otelContext.active(),
-      otelPropagation.createBaggage({
-        "session.id": { value: "ses_baggage_07" },
-      }),
-    );
-    otelContext.with(baggageCtx, () => {
-      const baggageAttrs = createSoftprobeObservationAttributes({
-        spanType: "operation",
-        operationId: "ai.generateText",
+    // Simulate a host application with its own global OTel ContextManager.
+    const als = new AsyncLocalStorage<Context>();
+    const cm: ContextManager = {
+      active: () => als.getStore() ?? ROOT_CONTEXT,
+      with: (c, fn, thisArg, ...args) =>
+        als.run(c, () => Reflect.apply(fn, thisArg, args)),
+      bind: <T>(c: Context, target: T): T =>
+        typeof target === "function"
+          ? (((...args: unknown[]) =>
+              als.run(c, () =>
+                Reflect.apply(target as (...a: unknown[]) => unknown, undefined, args),
+              )) as unknown as T)
+          : target,
+      enable() {
+        return this;
+      },
+      disable() {
+        als.disable();
+        return this;
+      },
+    };
+    otelContext.setGlobalContextManager(cm.enable());
+    try {
+      const baggageCtx = otelPropagation.setBaggage(
+        otelContext.active(),
+        otelPropagation.createBaggage({
+          "session.id": { value: "ses_baggage_07" },
+        }),
+      );
+      otelContext.with(baggageCtx, () => {
+        const baggageAttrs = createSoftprobeObservationAttributes({
+          spanType: "operation",
+          operationId: "ai.generateText",
+        });
+        expect(baggageAttrs["session.id"]).toBe("ses_baggage_07");
+        expect(baggageAttrs["sp.session.id"]).toBe("ses_baggage_07");
+        expect(baggageAttrs["gen_ai.conversation.id"]).toBe("ses_baggage_07");
       });
-      expect(baggageAttrs["session.id"]).toBe("ses_baggage_07");
-      expect(baggageAttrs["sp.session.id"]).toBe("ses_baggage_07");
-      expect(baggageAttrs["gen_ai.conversation.id"]).toBe("ses_baggage_07");
-    });
+    } finally {
+      otelContext.disable();
+    }
 
     const exporter = new InMemorySpanExporter();
     const telemetry = initVercelAiTelemetry({
@@ -163,6 +215,7 @@ describe("createSoftprobeObservationAttributes", () => {
       resourceAttributes: { "deployment.environment.name": "staging" },
       spanExporter: exporter,
       useSimpleProcessor: true,
+      registerProvider: true,
     });
     try {
       const aiTracer = otelTrace.getTracer("ai");
@@ -235,6 +288,8 @@ describe("createSoftprobeObservationAttributes", () => {
       ).not.toThrow();
     } finally {
       await telemetry.shutdown();
+      otelContext.disable();
+      otelPropagation.disable();
     }
   });
 

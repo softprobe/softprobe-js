@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .turbo/
+.claude/worktrees/
 *.tsbuildinfo
 .DS_Store
 *.log

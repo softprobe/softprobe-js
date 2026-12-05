@@ -2,15 +2,16 @@ import {
   SpanStatusCode,
   type Span,
   type Tracer,
-  context,
-  trace,
-  TraceFlags,
 } from "@opentelemetry/api";
 import {
   buildGenerationAttributes,
   buildObservationAttributes,
 } from "./attributes.js";
-import { getPropagatedAttributes } from "./propagation.js";
+import {
+  getPropagatedAttributes,
+  resolveSoftprobeSpanParentContext,
+  withSoftprobeSpan,
+} from "./propagation.js";
 import { serializeCaptured } from "./redaction.js";
 import type {
   Attributes,
@@ -29,6 +30,11 @@ export interface ObservationRuntime {
   userId?: string;
   release?: string;
   tags?: string[];
+  /**
+   * Only true when caller explicitly opted into `registerProvider: true`.
+   * Default false: never pollutes customer global OTel `context.active()`.
+   */
+  propagateToGlobalContext?: boolean;
 }
 
 function mergeDefaults(
@@ -52,24 +58,14 @@ function mergeDefaults(
 
 function resolveParentContext(
   options: StartObservationOptions | StartGenerationOptions,
+  detached: boolean,
 ) {
-  if (options.parent?.otelSpan) {
-    return trace.setSpan(context.active(), options.parent.otelSpan);
-  }
-  if (options.parentSpanContext?.traceId && options.parentSpanContext.spanId) {
-    return trace.setSpanContext(context.active(), {
-      traceId: options.parentSpanContext.traceId,
-      spanId: options.parentSpanContext.spanId,
-      traceFlags: TraceFlags.SAMPLED,
-      isRemote: true,
-    });
-  }
-  if (options.root) {
-    // Detach any ambient span (e.g. a host app's OTEL context) so this span
-    // opens its own trace instead of being adopted into the ambient one.
-    return trace.deleteSpan(context.active());
-  }
-  return context.active();
+  return resolveSoftprobeSpanParentContext({
+    explicitParentSpan: options.parent?.otelSpan,
+    explicitParentSpanContext: options.parentSpanContext,
+    root: options.root,
+    detached,
+  });
 }
 
 function resolveHrTime(value: Date | number | undefined): [number, number] {
@@ -96,6 +92,8 @@ export class Observation {
     protected readonly span: Span,
     protected readonly runtime: ObservationRuntime,
     protected readonly observationType: ObservationType,
+    /** @internal */
+    readonly isDetachedRoot = false,
   ) {}
 
   get spanId(): string {
@@ -108,6 +106,11 @@ export class Observation {
 
   get otelSpan(): Span {
     return this.span;
+  }
+
+  /** @internal */
+  get propagateToGlobalContext(): boolean {
+    return Boolean(this.runtime.propagateToGlobalContext);
   }
 
   update(options: UpdateObservationOptions = {}): this {
@@ -257,15 +260,24 @@ export function startObservationSpan(
     redactKeys: runtime.redactKeys,
   });
   const startTime = resolveHrTime(options.startTime);
+  const effectiveRoot = Boolean(
+    options.root && !options.parent && !options.parentSpanContext,
+  );
+  const parentDetached = Boolean(
+    (options.parent as { isDetachedRoot?: boolean } | undefined)
+      ?.isDetachedRoot,
+  );
+  const detached = effectiveRoot || parentDetached;
   const span = runtime.tracer.startSpan(
     options.name,
     {
       attributes: toOtelAttributes(attrs),
       startTime,
+      ...(effectiveRoot ? { root: true } : {}),
     },
-    resolveParentContext(options),
+    resolveParentContext(options, detached),
   );
-  return new Observation(span, runtime, observationType);
+  return new Observation(span, runtime, observationType, detached);
 }
 
 export function startGenerationSpan(
@@ -279,15 +291,24 @@ export function startGenerationSpan(
     redactKeys: runtime.redactKeys,
   });
   const startTime = resolveHrTime(options.startTime);
+  const effectiveRoot = Boolean(
+    options.root && !options.parent && !options.parentSpanContext,
+  );
+  const parentDetached = Boolean(
+    (options.parent as { isDetachedRoot?: boolean } | undefined)
+      ?.isDetachedRoot,
+  );
+  const detached = effectiveRoot || parentDetached;
   const span = runtime.tracer.startSpan(
     options.name,
     {
       attributes: toOtelAttributes(attrs),
       startTime,
+      ...(effectiveRoot ? { root: true } : {}),
     },
-    resolveParentContext(options),
+    resolveParentContext(options, detached),
   );
-  const generation = new Generation(span, runtime, "generation");
+  const generation = new Generation(span, runtime, "generation", detached);
   generation.update({
     promptEvent: options.promptEvent,
     completionEvent: options.completionEvent,
@@ -300,9 +321,13 @@ export async function withObservationContext<T>(
   observation: Observation,
   fn: (observation: Observation) => Promise<T> | T,
 ): Promise<T> {
-  const ctx = trace.setSpan(context.active(), observation.otelSpan);
   try {
-    const result = await context.with(ctx, () => fn(observation));
+    const result = await withSoftprobeSpan(
+      observation.otelSpan,
+      () => fn(observation),
+      observation.propagateToGlobalContext,
+      observation.isDetachedRoot,
+    );
     observation.end();
     return result;
   } catch (error) {
