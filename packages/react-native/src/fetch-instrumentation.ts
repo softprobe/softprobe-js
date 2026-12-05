@@ -2,23 +2,30 @@ import {
   context,
   SpanKind,
   SpanStatusCode,
-  TraceFlags,
   trace,
+  type Context,
+  type Span,
   type Tracer,
 } from "@opentelemetry/api";
 import { isTracingSuppressed } from "@opentelemetry/core";
 import {
   compileOriginAllowlist,
   contextWithSessionBaggage,
+  formatW3cTraceparent,
   inferAmbientOrigin,
   isIgnoredUrl,
   matchCaptureRoute,
   mergeBaggageWithSession,
   normalizeBodyCapture,
+  parseW3cTraceparent,
   readSpanSessionAttribute,
   resolveHttpUrl,
   sanitizeJsonBodyText,
   scrubHeaderEntries,
+  shouldPropagateMobileTracestate,
+  SP_REPLAY_SIG_HEADER,
+  stripSpFromTracestate,
+  upsertClientSpTraceStateHeader,
 } from "./http-helpers.js";
 import {
   parseMobileSessionId,
@@ -135,93 +142,158 @@ export function instrumentReactNativeFetch(
       return rawFetch(input, init);
     }
 
-    const parsedUrl = resolveRequestUrl(input, ambientOrigin);
-    if (!parsedUrl || isIgnoredUrl(parsedUrl.href, options.ignoreUrls)) {
-      return rawFetch(input, init);
+    let parsedUrl: URL | null = null;
+    try {
+      parsedUrl = resolveRequestUrl(input, ambientOrigin);
+      if (
+        !parsedUrl ||
+        isIgnoredUrl(parsedUrl.href, options.ignoreUrls) ||
+        (allowedOrigins !== null && !allowedOrigins.has(parsedUrl.origin))
+      ) {
+        parsedUrl = null;
+      }
+    } catch {
+      parsedUrl = null;
     }
-    if (allowedOrigins !== null && !allowedOrigins.has(parsedUrl.origin)) {
+    if (!parsedUrl) {
       return rawFetch(input, init);
     }
 
-    const method = resolveRequestMethod(input, init);
-    const matchedBodyRoute = bodyCapture
-      ? matchCaptureRoute(bodyCapture, method, parsedUrl)
-      : null;
+    let method = "GET";
+    let matchedBodyRoute: ReturnType<typeof matchCaptureRoute> = null;
+    let headers: Headers | undefined;
+    let span: Span | undefined;
+    let spanCtx: ReturnType<Span["spanContext"]> | undefined;
+    let spanActiveCtx: Context | undefined;
+    let requestBodyPromise: Promise<string | undefined> = Promise.resolve(undefined);
 
-    const parentCtx = contextWithSessionBaggage(
-      context.active(),
-      options.getSessionId(),
-    );
-    const span = getTracer().startSpan(
-      `HTTP ${method}`,
-      {
-        kind: SpanKind.CLIENT,
-        attributes: {
-          "http.request.method": method,
-          "http.method": method,
-          "url.full": parsedUrl.href,
-          "http.url": parsedUrl.href,
-          "url.path": parsedUrl.pathname || "/",
-          "url.scheme": parsedUrl.protocol.replace(/:$/, ""),
-          "server.address": parsedUrl.hostname,
-          ...(parsedUrl.port ? { "server.port": Number(parsedUrl.port) } : {}),
-          ...(parsedUrl.search ? { "url.query": parsedUrl.search.slice(1) } : {}),
-          ...(matchedBodyRoute?.urlTemplate
-            ? { "url.template": matchedBodyRoute.urlTemplate }
-            : {}),
+    try {
+      method = resolveRequestMethod(input, init);
+      matchedBodyRoute = bodyCapture
+        ? matchCaptureRoute(bodyCapture, method, parsedUrl)
+        : null;
+
+      headers = mergeRequestHeaders(input, init);
+      const parsedCustomerTp = parseW3cTraceparent(headers.get("traceparent"));
+
+      const baseParentCtx = contextWithSessionBaggage(
+        context.active(),
+        options.getSessionId(),
+      );
+      const parentCtx = parsedCustomerTp
+        ? trace.setSpanContext(baseParentCtx, parsedCustomerTp)
+        : baseParentCtx;
+
+      span = getTracer().startSpan(
+        `HTTP ${method}`,
+        {
+          kind: SpanKind.CLIENT,
+          attributes: {
+            "http.request.method": method,
+            "http.method": method,
+            "url.full": parsedUrl.href,
+            "http.url": parsedUrl.href,
+            "url.path": parsedUrl.pathname || "/",
+            "url.scheme": parsedUrl.protocol.replace(/:$/, ""),
+            "server.address": parsedUrl.hostname,
+            ...(parsedUrl.port ? { "server.port": Number(parsedUrl.port) } : {}),
+            ...(parsedUrl.search ? { "url.query": parsedUrl.search.slice(1) } : {}),
+            ...(matchedBodyRoute?.urlTemplate
+              ? { "url.template": matchedBodyRoute.urlTemplate }
+              : {}),
+          },
         },
-      },
-      parentCtx,
-    );
+        parentCtx,
+      );
 
-    const spanCtx = span.spanContext();
-    const sampledHex =
-      (spanCtx.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED ? "01" : "00";
-    const traceparent = `00-${spanCtx.traceId}-${spanCtx.spanId}-${sampledHex}`;
+      spanCtx = span.spanContext();
+      // Non-overwrite (`web-03`): preserve existing valid traceparent verbatim.
+      if (!parsedCustomerTp) {
+        const traceparent = formatW3cTraceparent(spanCtx);
+        if (traceparent) {
+          headers.set("traceparent", traceparent);
+        }
+      }
 
-    const headers = mergeRequestHeaders(input, init);
-    headers.set("traceparent", traceparent);
+      // Client-side tracestate (`web-04`): gated by `propagateTracestateCorsUrls` if provided;
+      // emits ONLY `sp=tid:<traceId>;sid:<spanId>`, preserving foreign vendors and stripping
+      // any untrusted replay keys.
+      const existingTs = headers.get("tracestate");
+      if (
+        shouldPropagateMobileTracestate(
+          parsedUrl,
+          ambientOrigin,
+          options.propagateTracestateCorsUrls,
+        )
+      ) {
+        const mergedTracestate = upsertClientSpTraceStateHeader(
+          existingTs,
+          spanCtx,
+        );
+        if (mergedTracestate) {
+          headers.set("tracestate", mergedTracestate);
+        }
+      } else if (existingTs && /(?:^|,)\s*sp\s*=/i.test(existingTs)) {
+        const cleaned = stripSpFromTracestate(existingTs);
+        if (cleaned) headers.set("tracestate", cleaned);
+        else headers.delete("tracestate");
+      }
 
-    const spanSessionAttr = readSpanSessionAttribute(span);
-    const effectiveSessionId =
-      parseMobileSessionId(spanSessionAttr) ??
-      parseMobileSessionId(options.getSessionId());
-    const mergedBaggage = mergeBaggageWithSession(
-      headers.get("baggage"),
-      parentCtx,
-      effectiveSessionId,
-    );
-    if (mergedBaggage) {
-      headers.set("baggage", mergedBaggage);
+      // Strict client security (`web-04`): NEVER forward `X-SP-Replay-Sig`.
+      headers.delete(SP_REPLAY_SIG_HEADER);
+
+      // React Native has no browser CORS preflight; always merge `sp.session.id` baggage
+      // on traced `apiOrigins` regardless of `propagateTracestateCorsUrls`.
+      const spanSessionAttr = readSpanSessionAttribute(span);
+      const effectiveSessionId =
+        parseMobileSessionId(spanSessionAttr) ??
+        parseMobileSessionId(options.getSessionId());
+      const mergedBaggage = mergeBaggageWithSession(
+        headers.get("baggage"),
+        parentCtx,
+        effectiveSessionId,
+      );
+      if (mergedBaggage) {
+        headers.set("baggage", mergedBaggage);
+      }
+
+      const scrubbedReqHeaders = scrubHeaderEntries(headers.entries());
+      if (scrubbedReqHeaders) {
+        span.setAttribute("http.request.headers", scrubbedReqHeaders);
+      }
+
+      options.actionRecorder?.onHttpSpanStart({
+        traceId: spanCtx.traceId,
+        spanId: spanCtx.spanId,
+        method,
+        url: parsedUrl.href,
+        ...(matchedBodyRoute?.urlTemplate
+          ? { urlTemplate: matchedBodyRoute.urlTemplate }
+          : {}),
+      });
+
+      requestBodyPromise =
+        bodyCapture && matchedBodyRoute
+          ? readCandidateRequestBody(input, init).then((rawReq) =>
+              sanitizeJsonBodyText(
+                rawReq,
+                bodyCapture.maxBodyBytes,
+                matchedBodyRoute!.redactPaths,
+              ),
+            )
+          : Promise.resolve(undefined);
+
+      spanActiveCtx = trace.setSpan(parentCtx, span);
+    } catch {
+      // Never block or break host fetch calls if telemetry setup throws.
+      span?.end();
+      return rawFetch(input, init);
     }
 
-    const scrubbedReqHeaders = scrubHeaderEntries(headers.entries());
-    if (scrubbedReqHeaders) {
-      span.setAttribute("http.request.headers", scrubbedReqHeaders);
+    if (!span || !spanCtx || !spanActiveCtx || !parsedUrl || !headers) {
+      return rawFetch(input, init);
     }
 
-    options.actionRecorder?.onHttpSpanStart({
-      traceId: spanCtx.traceId,
-      spanId: spanCtx.spanId,
-      method,
-      url: parsedUrl.href,
-      ...(matchedBodyRoute?.urlTemplate
-        ? { urlTemplate: matchedBodyRoute.urlTemplate }
-        : {}),
-    });
-
-    const requestBodyPromise =
-      bodyCapture && matchedBodyRoute
-        ? readCandidateRequestBody(input, init).then((rawReq) =>
-            sanitizeJsonBodyText(
-              rawReq,
-              bodyCapture.maxBodyBytes,
-              matchedBodyRoute.redactPaths,
-            ),
-          )
-        : Promise.resolve(undefined);
-
-    const spanActiveCtx = trace.setSpan(parentCtx, span);
     let responseStatus: number | undefined;
 
     try {
@@ -232,7 +304,7 @@ export function instrumentReactNativeFetch(
       };
       const response = await context.with(spanActiveCtx, () =>
         typeof Request !== "undefined" && input instanceof Request
-          ? rawFetch(new Request(input, nextInit))
+          ? rawFetch(input, nextInit)
           : rawFetch(parsedUrl.href, nextInit),
       );
 
@@ -246,17 +318,24 @@ export function instrumentReactNativeFetch(
       }
 
       if (bodyCapture && matchedBodyRoute) {
-        const reqBody = await requestBodyPromise;
+        const reqBody = await requestBodyPromise.catch(() => undefined);
         let resBody: string | undefined;
         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
         if (
           (contentType.includes("json") || contentType === "") &&
           typeof response.clone === "function"
         ) {
-          const rawResText = await response
-            .clone()
-            .text()
-            .catch(() => undefined);
+          let rawResText: string | undefined;
+          try {
+            rawResText = await response
+              .clone()
+              .text()
+              .catch(() => undefined);
+          } catch {
+            // `response.clone()` can throw synchronously on disturbed/locked streams;
+            // body capture must never fail a successful host fetch.
+            rawResText = undefined;
+          }
           resBody = sanitizeJsonBodyText(
             rawResText,
             bodyCapture.maxBodyBytes,

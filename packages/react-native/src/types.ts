@@ -253,6 +253,13 @@ export interface InstrumentReactNativeFetchOptions {
   readonly apiOrigins?: readonly string[];
   readonly baseOrigin?: string;
   readonly ignoreUrls?: readonly (string | RegExp)[];
+  /**
+   * Optional allowlist controlling which traced URLs receive W3C `tracestate(sp=...)`.
+   * When omitted, all traced URLs receive `tracestate(sp=tid:...;sid:...)` (React Native
+   * native networking has no browser CORS preflight). When provided (including `[]`),
+   * only same-origin (`baseOrigin`) or URLs matching this list receive `tracestate(sp=...)`.
+   */
+  readonly propagateTracestateCorsUrls?: readonly (string | RegExp)[];
   readonly httpBodyCapture?: boolean | HttpBodyCaptureOptions;
   readonly redactJsonPaths?: readonly string[];
   readonly actionRecorder?: HttpLifecycleObserver;
@@ -290,6 +297,13 @@ export interface InstrumentReactNativeXhrOptions {
   readonly apiOrigins?: readonly string[];
   readonly baseOrigin?: string;
   readonly ignoreUrls?: readonly (string | RegExp)[];
+  /**
+   * Optional allowlist controlling which traced URLs receive W3C `tracestate(sp=...)`.
+   * When omitted, all traced URLs receive `tracestate(sp=tid:...;sid:...)` (React Native
+   * native networking has no browser CORS preflight). When provided (including `[]`),
+   * only same-origin (`baseOrigin`) or URLs matching this list receive `tracestate(sp=...)`.
+   */
+  readonly propagateTracestateCorsUrls?: readonly (string | RegExp)[];
   readonly httpBodyCapture?: boolean | HttpBodyCaptureOptions;
   readonly redactJsonPaths?: readonly string[];
   readonly actionRecorder?: HttpLifecycleObserver;
@@ -425,6 +439,13 @@ export interface InstallSoftprobeReactNativeOptions {
   readonly apiOrigins?: readonly string[];
   readonly baseOrigin?: string;
   readonly ignoreUrls?: readonly (string | RegExp)[];
+  /**
+   * Optional allowlist controlling which traced URLs receive W3C `tracestate(sp=...)`.
+   * When omitted, all traced URLs receive `tracestate(sp=tid:...;sid:...)` (React Native
+   * native networking has no browser CORS preflight). When provided (including `[]`),
+   * only same-origin (`baseOrigin`) or URLs matching this list receive `tracestate(sp=...)`.
+   */
+  readonly propagateTracestateCorsUrls?: readonly (string | RegExp)[];
   readonly httpBodyCapture?: boolean | HttpBodyCaptureOptions;
   readonly redactJsonPaths?: readonly string[];
   readonly initialRoute?: string;

@@ -167,6 +167,9 @@ export class RecordSdk implements WebRecordController {
           environment: this.environment,
           resourceAttributes: this.resourceAttributes,
           apiOrigins: this.apiOrigins,
+          propagateTraceHeaderCorsUrls: options.propagateTraceHeaderCorsUrls,
+          propagateTracestateCorsUrls: options.propagateTracestateCorsUrls,
+          registerGlobalProvider: options.registerGlobalProvider,
           httpBodyCapture: resolvedBodyCapture,
           onSessionId: explicitSessionId
             ? undefined

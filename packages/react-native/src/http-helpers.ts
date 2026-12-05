@@ -1,7 +1,9 @@
 import {
   propagation,
+  TraceFlags,
   type BaggageEntry,
   type Context,
+  type SpanContext,
 } from "@opentelemetry/api";
 import {
   BAGGAGE_SESSION_KEY,
@@ -9,6 +11,141 @@ import {
   type HttpBodyCaptureOptions,
   type HttpBodyCaptureRoute,
 } from "./types.js";
+
+export const SP_REPLAY_SIG_HEADER = "X-SP-Replay-Sig";
+export const SP_REPLAY_SIG_HEADER_LOWER = SP_REPLAY_SIG_HEADER.toLowerCase();
+
+const W3C_TRACE_ID_RE = /^[0-9a-f]{32}$/;
+const W3C_SPAN_ID_RE = /^[0-9a-f]{16}$/;
+const ALL_ZEROS_RE = /^0+$/;
+const TRACEPARENT_V00_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+// W3C Trace Context §3.2.2.1: future versions 01..fe allow trailing fields; ff is invalid.
+const TRACEPARENT_FUTURE_RE =
+  /^(?!00|ff)([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:-.+)?$/;
+
+const MAX_TRACESTATE_ENTRIES = 32;
+const TRACESTATE_SIZE_TARGET = 512;
+const LARGE_ENTRY_THRESHOLD = 128;
+
+export function isValidW3cTraceId(value: string | undefined): value is string {
+  return (
+    typeof value === "string" &&
+    W3C_TRACE_ID_RE.test(value) &&
+    !ALL_ZEROS_RE.test(value)
+  );
+}
+
+export function isValidW3cSpanId(value: string | undefined): value is string {
+  return (
+    typeof value === "string" &&
+    W3C_SPAN_ID_RE.test(value) &&
+    !ALL_ZEROS_RE.test(value)
+  );
+}
+
+export function parseW3cTraceparent(
+  raw: string | null | undefined,
+): SpanContext | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const v00 = TRACEPARENT_V00_RE.exec(trimmed);
+  let traceId: string;
+  let spanId: string;
+  let flagsHex: string;
+  if (v00) {
+    traceId = v00[1]!;
+    spanId = v00[2]!;
+    flagsHex = v00[3]!;
+  } else {
+    const future = TRACEPARENT_FUTURE_RE.exec(trimmed);
+    if (!future) return undefined;
+    traceId = future[2]!;
+    spanId = future[3]!;
+    flagsHex = future[4]!;
+  }
+  if (!isValidW3cTraceId(traceId) || !isValidW3cSpanId(spanId)) {
+    return undefined;
+  }
+  const flags = Number.parseInt(flagsHex, 16);
+  return {
+    traceId,
+    spanId,
+    traceFlags: (flags & 0x01) === 0x01 ? TraceFlags.SAMPLED : TraceFlags.NONE,
+    isRemote: true,
+  };
+}
+
+export function formatW3cTraceparent(spanCtx: SpanContext): string | undefined {
+  if (!isValidW3cTraceId(spanCtx.traceId) || !isValidW3cSpanId(spanCtx.spanId)) {
+    return undefined;
+  }
+  const sampledHex =
+    (spanCtx.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED ? "01" : "00";
+  return `00-${spanCtx.traceId}-${spanCtx.spanId}-${sampledHex}`;
+}
+
+function joinedTracestateLength(spEntry: string, foreign: readonly string[]): number {
+  let len = spEntry.length;
+  for (const entry of foreign) {
+    // +1 for the comma separator
+    len += 1 + entry.length;
+  }
+  return len;
+}
+
+function removeLastLongerThan(entries: string[], threshold: number): boolean {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    if (entries[i]!.length > threshold) {
+      entries.splice(i, 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Upsert SoftProbe's client-side `sp=tid:...;sid:...` vendor entry into W3C `tracestate`.
+ *
+ * Strictly enforces client security policy (`web-04`): NEVER reads, preserves, or emits
+ * `mode`, `rid`, `cs`, `sg`, `fl`, or `dp`. Places `sp=` FIRST, preserves foreign vendor
+ * entries, and enforces W3C §3.3.1.2 (max 32 entries) and §3.3.1.5 (512 char target,
+ * dropping foreign entries > 128 chars first, then tail foreign entries). NEVER drops `sp=`.
+ */
+export function upsertClientSpTraceStateHeader(
+  existingTracestate: string | null | undefined,
+  spanCtx: SpanContext,
+): string | undefined {
+  if (!isValidW3cTraceId(spanCtx.traceId) || !isValidW3cSpanId(spanCtx.spanId)) {
+    return undefined;
+  }
+  const spEntry = `sp=tid:${spanCtx.traceId};sid:${spanCtx.spanId}`;
+  const foreign: string[] = [];
+  if (existingTracestate) {
+    for (const rawPart of existingTracestate.split(",")) {
+      const entry = rawPart.trim();
+      if (!entry || /^sp\s*=/i.test(entry)) continue;
+      foreign.push(entry);
+    }
+  }
+
+  while (foreign.length + 1 > MAX_TRACESTATE_ENTRIES) {
+    foreign.pop();
+  }
+  while (
+    joinedTracestateLength(spEntry, foreign) > TRACESTATE_SIZE_TARGET &&
+    removeLastLongerThan(foreign, LARGE_ENTRY_THRESHOLD)
+  ) {
+    // Dropped one oversized foreign entry (>128 chars); re-measure.
+  }
+  while (
+    joinedTracestateLength(spEntry, foreign) > TRACESTATE_SIZE_TARGET &&
+    foreign.length > 0
+  ) {
+    foreign.pop();
+  }
+
+  return foreign.length > 0 ? `${spEntry},${foreign.join(",")}` : spEntry;
+}
 
 export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
 export const MAX_ALLOWED_BODY_BYTES = 256 * 1024;
@@ -374,6 +511,7 @@ export function mergeBaggageWithSession(
   existingHeader: string | null,
   activeCtx: Context,
   sessionId: string | undefined,
+  separator = ",",
 ): string | undefined {
   const valuesByKey = new Map<string, string>();
 
@@ -399,11 +537,14 @@ export function mergeBaggageWithSession(
 
   const validSession = parseMobileSessionId(sessionId);
   if (validSession) {
-    valuesByKey.set(BAGGAGE_SESSION_KEY, `${BAGGAGE_SESSION_KEY}=${validSession}`);
+    valuesByKey.set(
+      BAGGAGE_SESSION_KEY,
+      `${BAGGAGE_SESSION_KEY}=${encodeURIComponent(validSession)}`,
+    );
   }
 
   if (valuesByKey.size === 0) return undefined;
-  return [...valuesByKey.values()].join(",");
+  return [...valuesByKey.values()].join(separator);
 }
 
 export function contextWithSessionBaggage(
@@ -434,6 +575,44 @@ export function scrubHeaderEntries(
     count += 1;
   }
   return count > 0 ? JSON.stringify(out) : undefined;
+}
+
+export function shouldPropagateMobileTracestate(
+  parsedUrl: URL,
+  ambientOrigin: string | undefined,
+  propagateTracestateCorsUrls: readonly (string | RegExp)[] | undefined,
+): boolean {
+  if (propagateTracestateCorsUrls === undefined) return true;
+  if (ambientOrigin && parsedUrl.origin === ambientOrigin) return true;
+  for (const rule of propagateTracestateCorsUrls) {
+    if (typeof rule === "string") {
+      const trimmed = rule.trim();
+      if (!trimmed) continue;
+      const exactOrigin = parseHttpOrigin(trimmed);
+      if (exactOrigin && new URL(trimmed).pathname === "/" && !trimmed.includes("?") && !trimmed.includes("#")) {
+        if (parsedUrl.origin === exactOrigin) return true;
+      } else if (parsedUrl.href.startsWith(trimmed)) {
+        return true;
+      }
+    } else {
+      rule.lastIndex = 0;
+      if (rule.test(parsedUrl.href)) return true;
+    }
+  }
+  return false;
+}
+
+export function stripSpFromTracestate(
+  existingTracestate: string | null | undefined,
+): string | undefined {
+  if (!existingTracestate) return undefined;
+  const kept: string[] = [];
+  for (const rawPart of existingTracestate.split(",")) {
+    const entry = rawPart.trim();
+    if (!entry || /^sp\s*=/i.test(entry)) continue;
+    kept.push(entry);
+  }
+  return kept.length > 0 ? kept.join(",") : undefined;
 }
 
 export function isIgnoredUrl(

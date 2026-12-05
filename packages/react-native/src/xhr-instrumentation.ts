@@ -2,26 +2,32 @@ import {
   context,
   SpanKind,
   SpanStatusCode,
-  TraceFlags,
   trace,
+  type Context,
+  type Span,
   type Tracer,
 } from "@opentelemetry/api";
 import { isTracingSuppressed } from "@opentelemetry/core";
 import {
   compileOriginAllowlist,
   contextWithSessionBaggage,
+  formatW3cTraceparent,
   inferAmbientOrigin,
   isIgnoredUrl,
   matchCaptureRoute,
   mergeBaggageWithSession,
   normalizeBodyCapture,
+  parseW3cTraceparent,
   readSpanSessionAttribute,
   resolveHttpUrl,
   sanitizeJsonBodyText,
   scrubHeaderEntries,
+  shouldPropagateMobileTracestate,
+  SP_REPLAY_SIG_HEADER_LOWER,
+  stripSpFromTracestate,
+  upsertClientSpTraceStateHeader,
 } from "./http-helpers.js";
 import {
-  BAGGAGE_SESSION_KEY,
   parseMobileSessionId,
   type InstrumentedXhrHandle,
   type InstrumentReactNativeXhrOptions,
@@ -31,8 +37,11 @@ import {
 
 interface XhrRequestState {
   method: string;
-  rawUrl: string;
+  parsedUrl: URL;
   headers: Map<string, string>;
+  callerTraceparent: string[];
+  callerTracestate: string[];
+  callerBaggage: string[];
   abortPrevious?: () => void;
 }
 
@@ -110,25 +119,36 @@ export function instrumentReactNativeXhr(
   const stateByInstance = new WeakMap<XmlHttpRequestLike, XhrRequestState>();
   let active = true;
 
-  const wrappedOpen: XmlHttpRequestLike["open"] = function (
+  const wrappedOpen = function (
     this: XmlHttpRequestLike,
-    method: string,
-    url: string,
-    async?: boolean,
-    user?: string | null,
-    password?: string | null,
+    ...args: Parameters<XmlHttpRequestLike["open"]>
   ): void {
     if (active) {
       const prev = stateByInstance.get(this);
       prev?.abortPrevious?.();
-      stateByInstance.set(this, {
-        method: String(method || "GET").trim().toUpperCase(),
-        rawUrl: String(url ?? ""),
-        headers: new Map(),
-      });
+      stateByInstance.delete(this);
+      const [method, url] = args;
+      // Decide tracing eligibility right in open() so non-traced URLs allocate ZERO
+      // state/Maps and bypass setRequestHeader completely (zero host side effects).
+      const parsedUrl = resolveHttpUrl(String(url ?? ""), ambientOrigin);
+      const isTraced =
+        parsedUrl !== null &&
+        !isIgnoredUrl(parsedUrl.href, options.ignoreUrls) &&
+        (allowedOrigins === null || allowedOrigins.has(parsedUrl.origin));
+      if (isTraced && parsedUrl) {
+        stateByInstance.set(this, {
+          method: String(method || "GET").trim().toUpperCase(),
+          parsedUrl,
+          headers: new Map(),
+          callerTraceparent: [],
+          callerTracestate: [],
+          callerBaggage: [],
+        });
+      }
     }
-    return origOpen.call(this, method, url, async, user, password);
-  };
+    // Forward original `args` verbatim so 2-arg `xhr.open(method, url)` stays async under WebIDL / Expo Web.
+    return Reflect.apply(origOpen, this, args);
+  } as XmlHttpRequestLike["open"];
 
   const wrappedSetRequestHeader: XmlHttpRequestLike["setRequestHeader"] = function (
     this: XmlHttpRequestLike,
@@ -137,106 +157,178 @@ export function instrumentReactNativeXhr(
   ): void {
     if (active) {
       const state = stateByInstance.get(this);
-      const lower = String(name).trim().toLowerCase();
-      if (state && lower) {
-        const existing = state.headers.get(lower);
-        state.headers.set(
-          lower,
-          existing !== undefined ? `${existing}, ${String(value)}` : String(value),
-        );
+      if (state) {
+        const lower = String(name).trim().toLowerCase();
+        if (lower) {
+          if (lower === "traceparent") {
+            state.callerTraceparent.push(String(value));
+            return;
+          }
+          if (lower === "tracestate") {
+            state.callerTracestate.push(String(value));
+            return;
+          }
+          if (lower === "baggage") {
+            state.callerBaggage.push(String(value));
+            return;
+          }
+          if (lower === SP_REPLAY_SIG_HEADER_LOWER) {
+            // Strict client security (`web-04`): NEVER forward X-SP-Replay-Sig from React Native.
+            return;
+          }
+          const existing = state.headers.get(lower);
+          state.headers.set(
+            lower,
+            existing !== undefined ? `${existing}, ${String(value)}` : String(value),
+          );
+        }
       }
     }
     return origSetRequestHeader.call(this, name, value);
+  };
+
+  const replayBufferedHeaders = (xhr: XmlHttpRequestLike, state: XhrRequestState): void => {
+    for (const tp of state.callerTraceparent) {
+      origSetRequestHeader.call(xhr, "traceparent", tp);
+    }
+    for (const ts of state.callerTracestate) {
+      origSetRequestHeader.call(xhr, "tracestate", ts);
+    }
+    for (const bg of state.callerBaggage) {
+      origSetRequestHeader.call(xhr, "baggage", bg);
+    }
   };
 
   const wrappedSend: XmlHttpRequestLike["send"] = function (
     this: XmlHttpRequestLike,
     body?: unknown,
   ): void {
-    if (!active || isTracingSuppressed(context.active())) {
-      return origSend.call(this, body);
-    }
-
     const state = stateByInstance.get(this);
     if (!state) {
       return origSend.call(this, body);
     }
-
-    const parsedUrl = resolveHttpUrl(state.rawUrl, ambientOrigin);
-    if (!parsedUrl || isIgnoredUrl(parsedUrl.href, options.ignoreUrls)) {
-      return origSend.call(this, body);
-    }
-    if (allowedOrigins !== null && !allowedOrigins.has(parsedUrl.origin)) {
+    if (!active || isTracingSuppressed(context.active())) {
+      replayBufferedHeaders(this, state);
       return origSend.call(this, body);
     }
 
+    const parsedUrl = state.parsedUrl;
     const method = state.method || "GET";
-    const matchedBodyRoute = bodyCapture
-      ? matchCaptureRoute(bodyCapture, method, parsedUrl)
-      : null;
+    let matchedBodyRoute: ReturnType<typeof matchCaptureRoute> = null;
+    let span: Span | undefined;
+    let spanCtx: ReturnType<Span["spanContext"]> | undefined;
+    let parentCtx: Context | undefined;
 
-    const parentCtx = contextWithSessionBaggage(
-      context.active(),
-      options.getSessionId(),
-    );
-    const span = getTracer().startSpan(
-      `HTTP ${method}`,
-      {
-        kind: SpanKind.CLIENT,
-        attributes: {
-          "http.request.method": method,
-          "http.method": method,
-          "url.full": parsedUrl.href,
-          "http.url": parsedUrl.href,
-          "url.path": parsedUrl.pathname || "/",
-          "url.scheme": parsedUrl.protocol.replace(/:$/, ""),
-          "server.address": parsedUrl.hostname,
-          ...(parsedUrl.port ? { "server.port": Number(parsedUrl.port) } : {}),
-          ...(parsedUrl.search ? { "url.query": parsedUrl.search.slice(1) } : {}),
-          ...(matchedBodyRoute?.urlTemplate
-            ? { "url.template": matchedBodyRoute.urlTemplate }
-            : {}),
+    try {
+      matchedBodyRoute = bodyCapture
+        ? matchCaptureRoute(bodyCapture, method, parsedUrl)
+        : null;
+
+      const firstValidTp = state.callerTraceparent.find((v) =>
+        Boolean(parseW3cTraceparent(v)),
+      );
+      const parsedCustomerTp = parseW3cTraceparent(firstValidTp);
+
+      const baseParentCtx = contextWithSessionBaggage(
+        context.active(),
+        options.getSessionId(),
+      );
+      parentCtx = parsedCustomerTp
+        ? trace.setSpanContext(baseParentCtx, parsedCustomerTp)
+        : baseParentCtx;
+
+      span = getTracer().startSpan(
+        `HTTP ${method}`,
+        {
+          kind: SpanKind.CLIENT,
+          attributes: {
+            "http.request.method": method,
+            "http.method": method,
+            "url.full": parsedUrl.href,
+            "http.url": parsedUrl.href,
+            "url.path": parsedUrl.pathname || "/",
+            "url.scheme": parsedUrl.protocol.replace(/:$/, ""),
+            "server.address": parsedUrl.hostname,
+            ...(parsedUrl.port ? { "server.port": Number(parsedUrl.port) } : {}),
+            ...(parsedUrl.search ? { "url.query": parsedUrl.search.slice(1) } : {}),
+            ...(matchedBodyRoute?.urlTemplate
+              ? { "url.template": matchedBodyRoute.urlTemplate }
+              : {}),
+          },
         },
-      },
-      parentCtx,
-    );
+        parentCtx,
+      );
 
-    const spanCtx = span.spanContext();
-    const sampledHex =
-      (spanCtx.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED ? "01" : "00";
-    const traceparent = `00-${spanCtx.traceId}-${spanCtx.spanId}-${sampledHex}`;
-
-    const spanSessionAttr = readSpanSessionAttribute(span);
-    const effectiveSessionId =
-      parseMobileSessionId(spanSessionAttr) ??
-      parseMobileSessionId(options.getSessionId());
-    if (effectiveSessionId) {
-      span.setAttribute("sp.session.id", effectiveSessionId);
-      span.setAttribute("session.id", effectiveSessionId);
-    }
-
-    if (!state.headers.has("traceparent")) {
-      origSetRequestHeader.call(this, "traceparent", traceparent);
-      state.headers.set("traceparent", traceparent);
-    }
-
-    const existingBaggage = state.headers.get("baggage") ?? null;
-    const mergedBaggage = mergeBaggageWithSession(
-      existingBaggage,
-      parentCtx,
-      effectiveSessionId,
-    );
-    if (mergedBaggage && mergedBaggage !== existingBaggage) {
-      if (existingBaggage && effectiveSessionId) {
-        origSetRequestHeader.call(
-          this,
-          "baggage",
-          `${BAGGAGE_SESSION_KEY}=${effectiveSessionId}`,
-        );
-      } else {
-        origSetRequestHeader.call(this, "baggage", mergedBaggage);
+      spanCtx = span.spanContext();
+      const spanSessionAttr = readSpanSessionAttribute(span);
+      const effectiveSessionId =
+        parseMobileSessionId(spanSessionAttr) ??
+        parseMobileSessionId(options.getSessionId());
+      if (effectiveSessionId) {
+        span.setAttribute("sp.session.id", effectiveSessionId);
+        span.setAttribute("session.id", effectiveSessionId);
       }
-      state.headers.set("baggage", mergedBaggage);
+
+      // 1. Single traceparent header (preserve valid customer traceparent verbatim).
+      if (firstValidTp) {
+        origSetRequestHeader.call(this, "traceparent", firstValidTp);
+        state.headers.set("traceparent", firstValidTp);
+      } else {
+        const mintedTp = formatW3cTraceparent(spanCtx);
+        if (mintedTp) {
+          origSetRequestHeader.call(this, "traceparent", mintedTp);
+          state.headers.set("traceparent", mintedTp);
+        }
+      }
+
+      // 2. Single merged tracestate header (gated by `propagateTracestateCorsUrls` if provided).
+      const existingTs =
+        state.callerTracestate.length > 0 ? state.callerTracestate.join(",") : null;
+      if (
+        shouldPropagateMobileTracestate(
+          parsedUrl,
+          ambientOrigin,
+          options.propagateTracestateCorsUrls,
+        )
+      ) {
+        const mergedTs = upsertClientSpTraceStateHeader(existingTs, spanCtx);
+        if (mergedTs) {
+          origSetRequestHeader.call(this, "tracestate", mergedTs);
+          state.headers.set("tracestate", mergedTs);
+        }
+      } else if (existingTs) {
+        const cleaned = /(?:^|,)\s*sp\s*=/i.test(existingTs)
+          ? stripSpFromTracestate(existingTs)
+          : existingTs;
+        if (cleaned) {
+          origSetRequestHeader.call(this, "tracestate", cleaned);
+          state.headers.set("tracestate", cleaned);
+        }
+      }
+
+      // 3. Single merged baggage header (deduplicates stale `sp.session.id` cleanly).
+      const existingBaggage =
+        state.callerBaggage.length > 0 ? state.callerBaggage.join(", ") : null;
+      const mergedBaggage = mergeBaggageWithSession(
+        existingBaggage,
+        parentCtx,
+        effectiveSessionId,
+        ", ",
+      );
+      if (mergedBaggage) {
+        origSetRequestHeader.call(this, "baggage", mergedBaggage);
+        state.headers.set("baggage", mergedBaggage);
+      }
+    } catch {
+      // Never block or break host XHR calls if telemetry setup throws.
+      span?.end();
+      replayBufferedHeaders(this, state);
+      return origSend.call(this, body);
+    }
+
+    if (!span || !spanCtx || !parentCtx) {
+      replayBufferedHeaders(this, state);
+      return origSend.call(this, body);
     }
 
     const scrubbedReqHeaders = scrubHeaderEntries(state.headers.entries());
