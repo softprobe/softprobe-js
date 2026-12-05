@@ -37,7 +37,7 @@ For staging, standard OTLP environment variables configure the trace exporter:
 export INGESTION_KEY="<Ingestion Key>"
 export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://explorer-staging.softprobe.ai/api/thelake/v1/traces"
 export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer ${INGESTION_KEY}"
-export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/json"
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging"
 ```
 
@@ -56,7 +56,7 @@ const client = new SoftprobeClient({
   ingestionKey: "<Ingestion Key>",
   otlp: {
     tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
-    protocol: "http/protobuf",
+    protocol: "http/json",
   },
   resourceAttributes: { "deployment.environment.name": "staging" },
 });

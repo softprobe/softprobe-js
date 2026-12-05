@@ -83,7 +83,7 @@ describe("resolveSoftprobeConfigFromEnv", () => {
       otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
       otlp: {
         tracesEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
-        protocol: "http/protobuf",
+        protocol: "http/json",
       },
       environment: "staging",
       sessionId: undefined,
@@ -114,7 +114,7 @@ describe("resolveSoftprobeConfigFromEnv", () => {
       otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
       otlp: {
         tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
-        protocol: "http/protobuf",
+        protocol: "http/json",
         headers: {
           authorization: "Bearer staging",
           "x-common": "yes",
@@ -174,7 +174,7 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     );
     expect(cfg?.otlp).toMatchObject({
       endpoint: "https://explorer-staging.softprobe.ai/api/thelake",
-      protocol: "http/protobuf",
+      protocol: "http/json",
       headers: {
         Authorization: "Bearer staging",
         "x-common": "yes",
@@ -220,7 +220,7 @@ describe("resolveSoftprobeConfigFromObject", () => {
           endpoint: "https://collector.example/base",
           tracesEndpoint:
             "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
-          protocol: "http/protobuf",
+          protocol: "http/json",
           headers: { "x-sdk": "direct" },
         },
         resourceAttributes: { "deployment.environment.name": "staging" },
@@ -233,7 +233,7 @@ describe("resolveSoftprobeConfigFromObject", () => {
         endpoint: "https://collector.example/base",
         tracesEndpoint:
           "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
-        protocol: "http/protobuf",
+        protocol: "http/json",
         headers: { "x-sdk": "direct" },
       },
       resourceAttributes: { "deployment.environment.name": "staging" },
@@ -246,7 +246,7 @@ describe("resolveSoftprobeConfigFromObject", () => {
       otlp: {
         tracesEndpoint:
           "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
-        protocol: "http/protobuf",
+        protocol: "http/json",
       },
     })).toMatchObject({
       baseUrl: "https://explorer.softprobe.ai/api/thelake",
@@ -294,6 +294,6 @@ describe("resolveSoftprobeConfigFromObject", () => {
         baseUrl: "https://collector.example",
         otlp: { protocol: "grpc" },
       }),
-    ).toThrow(/http\/protobuf/);
+    ).toThrow(/http\/json/);
   });
 });
