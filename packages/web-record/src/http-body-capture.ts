@@ -143,7 +143,22 @@ export function createHttpBodyCaptureHooks(options: {
     fetchStates.set(span, state);
   };
 
-  const applyCustomAttributesOnSpan: FetchCustomAttributeFunction = (span, _request, result) => {
+  const applyCustomAttributesOnSpan: FetchCustomAttributeFunction = (span, request, result) => {
+    // Softprobe owns http.request.method + http.response.status_code on the parent
+    // HTTP span so bodyless methods (GET/HEAD/DELETE) stay observable even when
+    // they are not on the httpBodyCapture.routes allowlist, independently of the
+    // OTel instrumentation version.
+    const requestMethod =
+      request && typeof (request as { method?: unknown }).method === "string"
+        ? ((request as { method?: unknown }).method as string).toUpperCase()
+        : undefined;
+    if (requestMethod) {
+      span.setAttribute("http.request.method", requestMethod);
+    }
+    const resultStatus = result ? (result as { status?: unknown }).status : undefined;
+    if (typeof resultStatus === "number") {
+      span.setAttribute("http.response.status_code", resultStatus);
+    }
     const state = fetchStates.get(span);
     if (!state || !capture) return;
     fetchStates.delete(span);
@@ -159,6 +174,12 @@ export function createHttpBodyCaptureHooks(options: {
   };
 
   const applyXhrCustomAttributes = (span: Span, xhr: XMLHttpRequest): void => {
+    // Same as fetch: stamp status on the parent HTTP span for bodyless methods
+    // that are not on the httpBodyCapture.routes allowlist.
+    const status = xhr.status || undefined;
+    if (typeof status === "number") {
+      span.setAttribute("http.response.status_code", status);
+    }
     const state = xhrStates.get(xhr);
     if (!state || !capture) return;
     xhrStates.delete(xhr);

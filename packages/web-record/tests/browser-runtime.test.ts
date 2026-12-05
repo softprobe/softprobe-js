@@ -170,6 +170,30 @@ it("uses official Fetch instrumentation and emits one HTTP span plus a redacted 
   expect(JSON.stringify(spans.map((span) => span.attributes))).not.toContain("token=private");
 });
 
+it("stamps http.request.method and http.response.status_code on a bodyless GET not in the body-capture allowlist", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"internal error"}', {
+    status: 500,
+    headers: { "Content-Type": "application/json" },
+  })));
+
+  const { runtime: browserRuntime, exporter: memoryExporter } = startRuntime();
+  const response = await fetch("https://api.example.test/api/orders", { method: "GET" });
+  expect(response.status).toBe(500);
+
+  await browserRuntime.waitForIdle();
+  await browserRuntime.forceFlush();
+
+  const spans = memoryExporter.getFinishedSpans();
+  const httpSpans = spans.filter((span) => span.kind === 2);
+  expect(httpSpans).toHaveLength(1);
+  const parent = httpSpans[0]!;
+  expect(parent.name).toBe("GET");
+  expect(parent.attributes["http.request.method"]).toBe("GET");
+  expect(parent.attributes["http.response.status_code"]).toBe(500);
+  // GET /api/orders is not on the POST-only allowlist → no body child span.
+  expect(spans.find((span) => span.name === "softprobe.http.body.capture")).toBeUndefined();
+});
+
 it("uses official XHR instrumentation and reads the body without changing the request", async () => {
   class MockXHR extends EventTarget {
     status = 201;
