@@ -1,4 +1,6 @@
-import type { SessionProvider } from "@opentelemetry/browser-sdk/session";
+export type SessionProvider = {
+  getSessionId: () => string | null;
+};
 
 /** The mutable session source shared by OTel spans and the recorder. */
 export type WebSessionState = SessionProvider & {
