@@ -176,6 +176,24 @@ export type WebRecordInitOptions = WebRecordCredentials & {
    */
   apiOrigins?: string[];
   /**
+   * Optional cross-origin URL prefixes/origins/RegExps allowed to receive W3C `traceparent`
+   * headers (in addition to `apiOrigins` / same-origin).
+   */
+  propagateTraceHeaderCorsUrls?: Array<string | RegExp>;
+  /**
+   * Optional cross-origin URL prefixes/origins/RegExps explicitly opted in to receive
+   * W3C `tracestate` (`sp=tid:...;sid:...`) headers.
+   * Defaults to `[]` (same-origin ONLY) to prevent CORS preflight failures on cross-origin
+   * servers whose `Access-Control-Allow-Headers` only lists `traceparent`.
+   */
+  propagateTracestateCorsUrls?: Array<string | RegExp>;
+  /**
+   * Opt-in for greenfield single-SDK browser apps to also register Softprobe's
+   * TracerProvider globally (only if no global TracerProvider is already installed).
+   * Defaults to `false` so customer browser OTel / RUM SDKs are never hijacked.
+   */
+  registerGlobalProvider?: boolean;
+  /**
    * JSON body capture for traced API origins. Enabled by default for same-origin JSON requests.
    * Pass `{ routes: [...] }` to restrict to specific routes, or `false` to disable.
    */

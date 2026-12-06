@@ -8,6 +8,7 @@ describe("web-record built bundles", () => {
       const content = readFileSync(resolve(import.meta.dirname, file), "utf8");
       expect(content).not.toMatch(/setAttribute\(["']style["']/);
       expect(content).toContain("cssText");
+      expect(content).not.toContain("startTracesSdk");
     }
   });
 });

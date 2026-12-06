@@ -1,11 +1,11 @@
+import diagnosticsChannel from "node:diagnostics_channel";
 import http from "node:http";
 import https from "node:https";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import {
   context as otelContext,
+  diag as otelDiag,
   propagation as otelPropagation,
-  trace as otelTrace,
-  TraceFlags,
   type Attributes,
   type Context,
   type Span,
@@ -13,11 +13,18 @@ import {
 } from "@opentelemetry/api";
 import {
   SoftprobeClient,
+  SP_REPLAY_SIG_HEADER,
+  buildOutgoingSoftprobeHeaders,
   extractTraceContext,
-  getBaggageSessionId,
   getPropagatedAttributes,
+  getSoftprobeAlsState,
+  isGlobalSoftprobePropagatorActive,
+  isGlobalSoftprobeProviderActive,
+  isNoopGlobalTracerProvider,
+  isValidTraceparentHeader,
   mergeBaggageHeaderValues,
   withAttributes,
+  withExtractedHeaders,
   type SoftprobeClientOptions,
 } from "@softprobe/tracing";
 
@@ -38,6 +45,7 @@ export type SoftprobeVercelAiSdkIntegrationOptions = {
   environment?: string;
   spanExporter?: SoftprobeClientOptions["spanExporter"];
   useSimpleProcessor?: SoftprobeClientOptions["useSimpleProcessor"];
+  registerProvider?: SoftprobeClientOptions["registerProvider"];
 };
 
 export type OpenTelemetrySpanType = string;
@@ -97,8 +105,6 @@ const kSoftprobeFetchPatched = Symbol.for("softprobe.vercelAi.fetchPatched");
 const kSoftprobeHttpClientPatched = Symbol.for(
   "softprobe.vercelAi.httpClientPatched",
 );
-const TRACEPARENT_RE =
-  /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:$|-[0-9a-f])/i;
 const SESSION_HEADER_KEYS = [
   "x-softprobe-session-id",
   "x-session-id",
@@ -106,10 +112,22 @@ const SESSION_HEADER_KEYS = [
   "x-thread-id",
   "x-chat-id",
 ];
-const excludedCollectorPrefixes = new Set<string>([
-  "https://explorer.softprobe.ai/api/thelake",
-  "https://explorer-staging.softprobe.ai/api/thelake",
-]);
+const kSoftprobeExcludedPrefixes = Symbol.for(
+  "softprobe.vercelAi.excludedCollectorPrefixes.v1",
+);
+const excludedCollectorPrefixes: Set<string> = (() => {
+  const store = globalThis as Record<symbol, unknown>;
+  const existing = store[kSoftprobeExcludedPrefixes] as Set<string> | undefined;
+  if (existing) return existing;
+  const created = new Set<string>([
+    "https://explorer.softprobe.ai/api/thelake",
+    "https://explorer-staging.softprobe.ai/api/thelake",
+  ]);
+  try {
+    store[kSoftprobeExcludedPrefixes] = created;
+  } catch {}
+  return created;
+})();
 
 function registerExcludedBaseUrl(candidate: string | undefined): void {
   const trimmed = candidate?.trim().replace(/\/+$/, "");
@@ -139,29 +157,40 @@ function shouldSkipOutgoingTracePropagation(rawUrl: string): boolean {
   return false;
 }
 
-function activeOutgoingTraceHeaders():
-  | { traceparent: string; tracestate?: string; baggage?: string }
-  | undefined {
-  const activeCtx = otelContext.active();
-  const spanCtx = otelTrace.getSpanContext(activeCtx);
-  if (!spanCtx || !otelTrace.isSpanContextValid(spanCtx)) return undefined;
-  const flags =
-    (spanCtx.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED
-      ? "01"
-      : "00";
-  const tracestate = spanCtx.traceState?.serialize();
-  const sessionId =
-    readPropagatedIdentity().sessionId?.trim() ||
-    getBaggageSessionId(activeCtx);
-  const baggage =
-    sessionId && /^[!-~]{1,128}$/.test(sessionId)
-      ? `sp.session.id=${encodeURIComponent(sessionId)}`
-      : undefined;
-  return {
-    traceparent: `00-${spanCtx.traceId}-${spanCtx.spanId}-${flags}`,
-    ...(tracestate ? { tracestate } : {}),
-    ...(baggage ? { baggage } : {}),
-  };
+function hasAnyOutgoingHeader(headers: {
+  traceparent?: string;
+  tracestate?: string;
+  baggage?: string;
+  replaySig?: string;
+}): boolean {
+  return Boolean(
+    headers.traceparent ||
+      headers.tracestate ||
+      headers.baggage ||
+      headers.replaySig,
+  );
+}
+
+function hasCustomerUndiciInstrumentation(): boolean {
+  if (isGlobalSoftprobeProviderActive() || isNoopGlobalTracerProvider()) {
+    return false;
+  }
+  try {
+    return diagnosticsChannel.channel("undici:request:create").hasSubscribers;
+  } catch {
+    return false;
+  }
+}
+
+function hasCustomerHttpClientInstrumentation(original: unknown): boolean {
+  if (isGlobalSoftprobeProviderActive() || isNoopGlobalTracerProvider()) {
+    return false;
+  }
+  return Boolean(
+    original &&
+      typeof original === "function" &&
+      (original as { __wrapped?: boolean }).__wrapped,
+  );
 }
 
 function patchGlobalFetch(): void {
@@ -175,8 +204,14 @@ function patchGlobalFetch(): void {
     input: RequestInfo | URL,
     init?: RequestInit,
   ): Promise<Response> {
-    const traceHeaders = activeOutgoingTraceHeaders();
-    if (!traceHeaders) {
+    let probe: ReturnType<typeof buildOutgoingSoftprobeHeaders> | undefined;
+    try {
+      probe = buildOutgoingSoftprobeHeaders();
+    } catch {
+      return Reflect.apply(current, this, [input, init]) as Promise<Response>;
+    }
+    // Early return avoids unnecessary URL parsing & Header allocations when no Softprobe context is active.
+    if (!hasAnyOutgoingHeader(probe)) {
       return Reflect.apply(current, this, [input, init]) as Promise<Response>;
     }
     let urlString = "";
@@ -193,36 +228,131 @@ function patchGlobalFetch(): void {
     if (shouldSkipOutgoingTracePropagation(urlString)) {
       return Reflect.apply(current, this, [input, init]) as Promise<Response>;
     }
-    try {
-      const baseHeaders =
-        init?.headers ??
-        (typeof Request !== "undefined" && input instanceof Request
-          ? input.headers
-          : undefined);
-      const headers = new Headers(baseHeaders);
-      if (headers.has("traceparent")) {
-        return Reflect.apply(current, this, [input, init]) as Promise<Response>;
+
+    // When a foreign customer OTel SDK has undici instrumentation subscribed to
+    // `undici:request:create`:
+    // - If the global propagator is already wrapped by Softprobe (`wrapPropagator`),
+    //   let undici + wrapped propagator inject all 4 headers cleanly ONCE.
+    // - Otherwise, omit `traceparent` so undici never appends a duplicate line,
+    //   while still merging `tracestate(sp=)`, `baggage`, and `X-SP-Replay-Sig`.
+    const customerUndiciActive = hasCustomerUndiciInstrumentation();
+    if (customerUndiciActive && isGlobalSoftprobePropagatorActive()) {
+      return Reflect.apply(current, this, [input, init]) as Promise<Response>;
+    }
+    const skipTraceparent = customerUndiciActive;
+    const isRequestInput =
+      typeof Request !== "undefined" && input instanceof Request;
+
+    const applyHeaders = (targetHeaders: Headers): void => {
+      const existingTracestate = targetHeaders.get("tracestate") ?? undefined;
+      const traceHeaders = buildOutgoingSoftprobeHeaders({
+        existingTracestate,
+      });
+      if (
+        !skipTraceparent &&
+        !isValidTraceparentHeader(targetHeaders.get("traceparent")) &&
+        traceHeaders.traceparent
+      ) {
+        targetHeaders.set("traceparent", traceHeaders.traceparent);
       }
-      headers.set("traceparent", traceHeaders.traceparent);
-      if (traceHeaders.tracestate && !headers.has("tracestate")) {
-        headers.set("tracestate", traceHeaders.tracestate);
+      if (traceHeaders.tracestate) {
+        targetHeaders.set("tracestate", traceHeaders.tracestate);
       }
       if (traceHeaders.baggage) {
         const mergedBaggage = mergeBaggageHeaderValues(
-          headers.get("baggage") ?? undefined,
+          targetHeaders.get("baggage") ?? undefined,
           traceHeaders.baggage,
         );
         if (mergedBaggage) {
-          headers.set("baggage", mergedBaggage);
+          targetHeaders.set("baggage", mergedBaggage);
         }
       }
-      return Reflect.apply(current, this, [
-        input,
-        { ...(init ?? {}), headers },
-      ]) as Promise<Response>;
-    } catch {
-      return Reflect.apply(current, this, [input, init]) as Promise<Response>;
+      if (
+        traceHeaders.replaySig &&
+        !targetHeaders.has(SP_REPLAY_SIG_HEADER)
+      ) {
+        targetHeaders.set(SP_REPLAY_SIG_HEADER, traceHeaders.replaySig);
+      }
+    };
+
+    if (isRequestInput && init === undefined) {
+      if (input.bodyUsed) {
+        return Reflect.apply(current, this, [input]) as Promise<Response>;
+      }
+      // For bodyless Request objects (e.g. reusable GET Request constants),
+      // derive a fresh Request so the caller's object is NEVER mutated.
+      if (input.body === null) {
+        let derived: Request | undefined;
+        try {
+          const headers = new Headers(input.headers);
+          applyHeaders(headers);
+          derived = new Request(input, { headers });
+        } catch {
+          derived = undefined;
+        }
+        return Reflect.apply(current, this, [
+          derived ?? input,
+        ]) as Promise<Response>;
+      }
+      // For streaming Request bodies (where deriving a new Request may throw
+      // Undici `duplex` errors), mutate headers temporarily and restore after
+      // the call settles (or if header application throws mid-way).
+      const savedHeaders: Array<[string, string | null]> = [
+        ["traceparent", input.headers.get("traceparent")],
+        ["tracestate", input.headers.get("tracestate")],
+        ["baggage", input.headers.get("baggage")],
+        [SP_REPLAY_SIG_HEADER, input.headers.get(SP_REPLAY_SIG_HEADER)],
+      ];
+      const restoreHeaders = (): void => {
+        try {
+          for (const [k, prev] of savedHeaders) {
+            if (prev === null) input.headers.delete(k);
+            else input.headers.set(k, prev);
+          }
+        } catch {}
+      };
+      let applied = false;
+      try {
+        applyHeaders(input.headers);
+        applied = true;
+      } catch {
+        restoreHeaders();
+      }
+      if (!applied) {
+        return Reflect.apply(current, this, [input]) as Promise<Response>;
+      }
+      let resultPromise: Promise<Response>;
+      try {
+        resultPromise = Reflect.apply(current, this, [
+          input,
+        ]) as Promise<Response>;
+      } catch (err) {
+        restoreHeaders();
+        throw err;
+      }
+      if (resultPromise && typeof resultPromise.finally === "function") {
+        void resultPromise.finally(restoreHeaders).catch(() => {});
+      } else {
+        restoreHeaders();
+      }
+      return resultPromise;
     }
+
+    let nextInit: RequestInit | undefined;
+    try {
+      const baseHeaders =
+        init?.headers ?? (isRequestInput ? input.headers : undefined);
+      const headers = new Headers(baseHeaders);
+      applyHeaders(headers);
+      nextInit = { ...(init ?? {}), headers };
+    } catch {
+      nextInit = undefined;
+    }
+    return Reflect.apply(
+      current,
+      this,
+      nextInit !== undefined ? [input, nextInit] : [input, init],
+    ) as Promise<Response>;
   };
   Object.defineProperty(wrapped, kSoftprobeFetchPatched, { value: true });
   if (current.__original) {
@@ -231,36 +361,213 @@ function patchGlobalFetch(): void {
   globalThis.fetch = wrapped as typeof fetch;
 }
 
-function hasHeaderIgnoreCase(
-  headers: Record<string, unknown>,
-  target: string,
-): boolean {
-  const lower = target.toLowerCase();
-  return Object.keys(headers).some((key) => key.toLowerCase() === lower);
+function appendHeaderValue(
+  current: string | undefined,
+  val: unknown,
+): string | undefined {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return current;
+    return current ? `${current},${trimmed}` : trimmed;
+  }
+  if (Array.isArray(val)) {
+    let acc = current;
+    for (const item of val) {
+      acc = appendHeaderValue(acc, item);
+    }
+    return acc;
+  }
+  return current;
+}
+
+function injectIntoTupleArrayHeaders(
+  existing: Array<[string, string]>,
+  skipTraceparent: boolean,
+): Array<[string, string]> {
+  let hasTraceparent = false;
+  let hasReplaySig = false;
+  let priorTracestate: string | undefined;
+  let priorBaggage: string | undefined;
+  const kept: Array<[string, string]> = [];
+
+  for (const [k, v] of existing) {
+    const lower = k.toLowerCase();
+    if (lower === "traceparent") {
+      if (isValidTraceparentHeader(v)) {
+        hasTraceparent = true;
+        kept.push([k, v]);
+      }
+    } else if (lower === "tracestate") {
+      priorTracestate = appendHeaderValue(priorTracestate, v);
+    } else if (lower === "baggage") {
+      priorBaggage = appendHeaderValue(priorBaggage, v);
+    } else if (lower === SP_REPLAY_SIG_HEADER.toLowerCase()) {
+      hasReplaySig = true;
+      kept.push([k, v]);
+    } else {
+      kept.push([k, v]);
+    }
+  }
+
+  const traceHeaders = buildOutgoingSoftprobeHeaders({
+    existingTracestate: priorTracestate,
+  });
+  if (!skipTraceparent && !hasTraceparent && traceHeaders.traceparent) {
+    kept.push(["traceparent", traceHeaders.traceparent]);
+  }
+  if (traceHeaders.tracestate) {
+    kept.push(["tracestate", traceHeaders.tracestate]);
+  } else if (priorTracestate) {
+    kept.push(["tracestate", priorTracestate]);
+  }
+  const mergedBaggage = mergeBaggageHeaderValues(
+    priorBaggage,
+    traceHeaders.baggage,
+  );
+  if (mergedBaggage) {
+    kept.push(["baggage", mergedBaggage]);
+  }
+  if (!hasReplaySig && traceHeaders.replaySig) {
+    kept.push([SP_REPLAY_SIG_HEADER, traceHeaders.replaySig]);
+  }
+  return kept;
+}
+
+function injectIntoFlatArrayHeaders(
+  existing: string[],
+  skipTraceparent: boolean,
+): string[] {
+  if (existing.length % 2 !== 0) return existing;
+  let hasTraceparent = false;
+  let hasReplaySig = false;
+  let priorTracestate: string | undefined;
+  let priorBaggage: string | undefined;
+  const kept: string[] = [];
+
+  for (let i = 0; i < existing.length; i += 2) {
+    const k = existing[i]!;
+    const v = existing[i + 1]!;
+    const lower = k.toLowerCase();
+    if (lower === "traceparent") {
+      if (isValidTraceparentHeader(v)) {
+        hasTraceparent = true;
+        kept.push(k, v);
+      }
+    } else if (lower === "tracestate") {
+      priorTracestate = appendHeaderValue(priorTracestate, v);
+    } else if (lower === "baggage") {
+      priorBaggage = appendHeaderValue(priorBaggage, v);
+    } else if (lower === SP_REPLAY_SIG_HEADER.toLowerCase()) {
+      hasReplaySig = true;
+      kept.push(k, v);
+    } else {
+      kept.push(k, v);
+    }
+  }
+
+  const traceHeaders = buildOutgoingSoftprobeHeaders({
+    existingTracestate: priorTracestate,
+  });
+  if (!skipTraceparent && !hasTraceparent && traceHeaders.traceparent) {
+    kept.push("traceparent", traceHeaders.traceparent);
+  }
+  if (traceHeaders.tracestate) {
+    kept.push("tracestate", traceHeaders.tracestate);
+  } else if (priorTracestate) {
+    kept.push("tracestate", priorTracestate);
+  }
+  const mergedBaggage = mergeBaggageHeaderValues(
+    priorBaggage,
+    traceHeaders.baggage,
+  );
+  if (mergedBaggage) {
+    kept.push("baggage", mergedBaggage);
+  }
+  if (!hasReplaySig && traceHeaders.replaySig) {
+    kept.push(SP_REPLAY_SIG_HEADER, traceHeaders.replaySig);
+  }
+  return kept;
 }
 
 function withInjectedNodeHeaders(
   existing: unknown,
-  traceHeaders: { traceparent: string; tracestate?: string; baggage?: string },
+  skipTraceparent = false,
 ): unknown {
-  if (Array.isArray(existing)) return existing;
+  if (Array.isArray(existing)) {
+    if (existing.length === 0) {
+      const traceHeaders = buildOutgoingSoftprobeHeaders();
+      const out: string[] = [];
+      if (!skipTraceparent && traceHeaders.traceparent) {
+        out.push("traceparent", traceHeaders.traceparent);
+      }
+      if (traceHeaders.tracestate) out.push("tracestate", traceHeaders.tracestate);
+      if (traceHeaders.baggage) out.push("baggage", traceHeaders.baggage);
+      if (traceHeaders.replaySig) out.push(SP_REPLAY_SIG_HEADER, traceHeaders.replaySig);
+      return out;
+    }
+    if (
+      existing.every(
+        (item) =>
+          Array.isArray(item) &&
+          item.length === 2 &&
+          typeof item[0] === "string" &&
+          typeof item[1] === "string",
+      )
+    ) {
+      return injectIntoTupleArrayHeaders(
+        existing as Array<[string, string]>,
+        skipTraceparent,
+      );
+    }
+    if (existing.every((item) => typeof item === "string")) {
+      return injectIntoFlatArrayHeaders(existing as string[], skipTraceparent);
+    }
+    return existing;
+  }
+
   if (existing && typeof existing === "object") {
     const record = existing as Record<string, unknown>;
-    if (hasHeaderIgnoreCase(record, "traceparent")) return existing;
     const next: Record<string, unknown> = {};
+    let hasTraceparent = false;
+    let hasReplaySig = false;
+    let priorTracestate: string | undefined;
     let priorBaggage: string | undefined;
+
     for (const [key, val] of Object.entries(record)) {
-      if (key.toLowerCase() === "baggage") {
-        if (typeof val === "string") {
-          priorBaggage = priorBaggage ? `${priorBaggage},${val}` : val;
+      const lower = key.toLowerCase();
+      if (lower === "traceparent") {
+        const strVal =
+          typeof val === "string"
+            ? val
+            : Array.isArray(val) && typeof val[0] === "string"
+              ? val[0]
+              : undefined;
+        if (isValidTraceparentHeader(strVal)) {
+          hasTraceparent = true;
+          next[key] = val;
         }
-        continue;
+      } else if (lower === "tracestate") {
+        priorTracestate = appendHeaderValue(priorTracestate, val);
+      } else if (lower === "baggage") {
+        priorBaggage = appendHeaderValue(priorBaggage, val);
+      } else if (lower === SP_REPLAY_SIG_HEADER.toLowerCase()) {
+        hasReplaySig = true;
+        next[key] = val;
+      } else {
+        next[key] = val;
       }
-      next[key] = val;
     }
-    next.traceparent = traceHeaders.traceparent;
-    if (traceHeaders.tracestate && !hasHeaderIgnoreCase(next, "tracestate")) {
+
+    const traceHeaders = buildOutgoingSoftprobeHeaders({
+      existingTracestate: priorTracestate,
+    });
+    if (!skipTraceparent && !hasTraceparent && traceHeaders.traceparent) {
+      next.traceparent = traceHeaders.traceparent;
+    }
+    if (traceHeaders.tracestate) {
       next.tracestate = traceHeaders.tracestate;
+    } else if (priorTracestate) {
+      next.tracestate = priorTracestate;
     }
     const mergedBaggage = mergeBaggageHeaderValues(
       priorBaggage,
@@ -269,12 +576,20 @@ function withInjectedNodeHeaders(
     if (mergedBaggage) {
       next.baggage = mergedBaggage;
     }
+    if (!hasReplaySig && traceHeaders.replaySig) {
+      next[SP_REPLAY_SIG_HEADER] = traceHeaders.replaySig;
+    }
     return next;
   }
+
+  const traceHeaders = buildOutgoingSoftprobeHeaders();
   return {
-    traceparent: traceHeaders.traceparent,
+    ...(!skipTraceparent && traceHeaders.traceparent
+      ? { traceparent: traceHeaders.traceparent }
+      : {}),
     ...(traceHeaders.tracestate ? { tracestate: traceHeaders.tracestate } : {}),
     ...(traceHeaders.baggage ? { baggage: traceHeaders.baggage } : {}),
+    ...(traceHeaders.replaySig ? { [SP_REPLAY_SIG_HEADER]: traceHeaders.replaySig } : {}),
   };
 }
 
@@ -323,44 +638,56 @@ function patchHttpClientModule(
     original: (...args: unknown[]) => unknown,
   ): ((...args: unknown[]) => unknown) =>
     function patchedClientMethod(this: unknown, ...args: unknown[]): unknown {
-      const traceHeaders = activeOutgoingTraceHeaders();
-      if (!traceHeaders) return Reflect.apply(original, this, args);
+      let probe: ReturnType<typeof buildOutgoingSoftprobeHeaders> | undefined;
+      try {
+        probe = buildOutgoingSoftprobeHeaders();
+      } catch {
+        return Reflect.apply(original, this, args);
+      }
+      // Early return avoids unnecessary URL parsing & header copying when no Softprobe context is active.
+      if (!hasAnyOutgoingHeader(probe)) return Reflect.apply(original, this, args);
       const url = resolveNodeRequestUrl(defaultProtocol, args[0], args[1]);
       if (shouldSkipOutgoingTracePropagation(url)) {
         return Reflect.apply(original, this, args);
       }
-      if (typeof args[0] === "string" || args[0] instanceof URL) {
-        if (
-          args[1] &&
-          typeof args[1] === "object" &&
-          !(args[1] instanceof URL)
-        ) {
-          const opts = args[1] as Record<string, unknown>;
+      const customerHttpActive = hasCustomerHttpClientInstrumentation(original);
+      if (customerHttpActive && isGlobalSoftprobePropagatorActive()) {
+        return Reflect.apply(original, this, args);
+      }
+      let nextArgs: unknown[] = args;
+      try {
+        const skipTraceparent = customerHttpActive;
+        if (typeof args[0] === "string" || args[0] instanceof URL) {
+          if (
+            args[1] &&
+            typeof args[1] === "object" &&
+            !(args[1] instanceof URL)
+          ) {
+            const opts = args[1] as Record<string, unknown>;
+            const nextOpts = {
+              ...opts,
+              headers: withInjectedNodeHeaders(opts.headers, skipTraceparent),
+            };
+            nextArgs = [args[0], nextOpts, ...args.slice(2)];
+          } else {
+            nextArgs = [
+              args[0],
+              { headers: withInjectedNodeHeaders(undefined, skipTraceparent) },
+              ...args.slice(1),
+            ];
+          }
+        } else if (args[0] && typeof args[0] === "object") {
+          const opts = args[0] as Record<string, unknown>;
           const nextOpts = {
             ...opts,
-            headers: withInjectedNodeHeaders(opts.headers, traceHeaders),
+            headers: withInjectedNodeHeaders(opts.headers, skipTraceparent),
           };
-          return Reflect.apply(original, this, [
-            args[0],
-            nextOpts,
-            ...args.slice(2),
-          ]);
+          nextArgs = [nextOpts, ...args.slice(1)];
         }
-        return Reflect.apply(original, this, [
-          args[0],
-          { headers: withInjectedNodeHeaders(undefined, traceHeaders) },
-          ...args.slice(1),
-        ]);
+      } catch {
+        nextArgs = args;
       }
-      if (args[0] && typeof args[0] === "object") {
-        const opts = args[0] as Record<string, unknown>;
-        const nextOpts = {
-          ...opts,
-          headers: withInjectedNodeHeaders(opts.headers, traceHeaders),
-        };
-        return Reflect.apply(original, this, [nextOpts, ...args.slice(1)]);
-      }
-      return Reflect.apply(original, this, args);
+      return Reflect.apply(original, this, nextArgs);
     };
 
   if (typeof mod.request === "function") {
@@ -384,34 +711,6 @@ function headerString(
   return undefined;
 }
 
-function extractIncomingTraceContext(
-  headers: Record<string, unknown> | undefined,
-): Context {
-  let ctx = extractTraceContext(headers, otelContext.active());
-  if (!headers) return ctx;
-  try {
-    ctx = otelPropagation.extract(ctx, headers);
-  } catch {}
-  const existing = otelTrace.getSpanContext(ctx);
-  if (existing?.traceId && existing.spanId) return ctx;
-
-  const traceparent = headerString(headers, "traceparent");
-  if (!traceparent) return ctx;
-  const match = TRACEPARENT_RE.exec(traceparent);
-  if (!match) return ctx;
-  const traceId = match[1]!.toLowerCase();
-  const spanId = match[2]!.toLowerCase();
-  const flags = Number.parseInt(match[3]!, 16);
-  if (/^0+$/.test(traceId) || /^0+$/.test(spanId)) return ctx;
-  return otelTrace.setSpanContext(ctx, {
-    traceId,
-    spanId,
-    traceFlags:
-      (flags & 0x01) === 0x01 ? TraceFlags.SAMPLED : TraceFlags.NONE,
-    isRemote: true,
-  });
-}
-
 function extractIncomingSessionId(req: {
   url?: string;
   headers?: Record<string, unknown>;
@@ -424,7 +723,12 @@ function extractIncomingSessionId(req: {
   if (rawUrl) {
     const pathMatch = rawUrl.match(/(?:^|\/)sessions?\/([!-~]{1,128}?)(?:\/|\?|$)/);
     if (pathMatch?.[1] && /^[!-~]{1,128}$/.test(pathMatch[1])) {
-      return decodeURIComponent(pathMatch[1]);
+      try {
+        const decoded = decodeURIComponent(pathMatch[1]);
+        if (/^[!-~]{1,128}$/.test(decoded)) return decoded;
+      } catch {
+        // Ignore malformed path encoding and fall through to searchParams check.
+      }
     }
     try {
       const parsed = new URL(rawUrl, "http://127.0.0.1");
@@ -457,13 +761,30 @@ function patchServerPrototype(proto: unknown): void {
         url?: string;
         headers?: Record<string, unknown>;
       };
-      const nextContext = extractIncomingTraceContext(req.headers);
-      const sessionId = extractIncomingSessionId(req);
+      let sessionId: string | undefined;
+      try {
+        sessionId = extractIncomingSessionId(req);
+      } catch {
+        sessionId = undefined;
+      }
       const invoke = (): boolean =>
         Reflect.apply(originalEmit, this, [event, ...args]) as boolean;
-      return otelContext.with(nextContext, () =>
-        sessionId ? (withAttributes({ sessionId }, invoke) as boolean) : invoke(),
-      );
+      const runInSoftprobeAls = (): boolean =>
+        withExtractedHeaders(req.headers, () =>
+          sessionId
+            ? (withAttributes({ sessionId }, invoke) as boolean)
+            : invoke(),
+        );
+      // Only propagate into global OTel context when Softprobe explicitly owns
+      // the global provider (`registerProvider: true` greenfield mode).
+      if (isGlobalSoftprobeProviderActive()) {
+        const nextGlobalCtx = extractTraceContext(
+          req.headers,
+          otelContext.active(),
+        );
+        return otelContext.with(nextGlobalCtx, runInSoftprobeAls);
+      }
+      return runInSoftprobeAls();
     }
     return Reflect.apply(originalEmit, this, [event, ...args]) as boolean;
   };
@@ -546,6 +867,13 @@ function readBaggageString(
         if (value) return value;
       }
     } catch {}
+  }
+  // Fallback to Softprobe's private ALS baggage entries so inbound HTTP `baggage`
+  // (`session.id`, `user.id`, etc.) still enriches spans when `registerProvider: false`.
+  const alsBaggage = getSoftprobeAlsState().baggageEntries;
+  for (const key of keys) {
+    const value = alsBaggage[key]?.trim();
+    if (value) return value;
   }
   return undefined;
 }
@@ -899,6 +1227,9 @@ function resolveDefaultClient(
       ...(options.useSimpleProcessor !== undefined
         ? { useSimpleProcessor: options.useSimpleProcessor }
         : {}),
+      ...(options.registerProvider !== undefined
+        ? { registerProvider: options.registerProvider }
+        : {}),
       spanProcessors: [new SoftprobeVercelAiSpanProcessor()],
     });
   } catch {
@@ -1089,12 +1420,28 @@ export function initVercelAiTelemetry(
   options: SoftprobeVercelAiSdkIntegrationOptions = {},
 ): SoftprobeVercelAiSdkIntegration {
   const integration = new SoftprobeVercelAiSdkIntegration(options);
+  let registeredWithAi = false;
   try {
     const require = createRequire(import.meta.url);
     const ai = require("ai") as {
       registerTelemetry?: (integration: unknown) => void;
     };
-    ai.registerTelemetry?.(integration);
+    if (typeof ai.registerTelemetry === "function") {
+      ai.registerTelemetry(integration);
+      registeredWithAi = true;
+    }
   } catch {}
+  if (
+    !registeredWithAi &&
+    options.registerProvider === undefined &&
+    options.tracer === undefined &&
+    isNoopGlobalTracerProvider()
+  ) {
+    otelDiag.warn(
+      "[@softprobe/vercel-ai-sdk] SoftprobeClient defaults to `registerProvider: false` to avoid hijacking customer OpenTelemetry SDKs. " +
+        "For AI SDK v6 (where `ai.registerTelemetry` is unavailable), pass `experimental_telemetry: { isEnabled: true, tracer: telemetry.tracer }` " +
+        "or opt into `registerProvider: true` in greenfield apps without an existing OTel SDK.",
+    );
+  }
   return integration;
 }

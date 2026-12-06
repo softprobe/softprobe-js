@@ -2,7 +2,8 @@ import {
   InMemorySpanExporter,
   type ReadableSpan,
 } from "@opentelemetry/sdk-trace-base";
-import { context, trace } from "@opentelemetry/api";
+import { context, ROOT_CONTEXT, trace, type Context, type ContextManager } from "@opentelemetry/api";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 import { SoftprobeClient } from "../src/client.js";
 import { normalizeReadableSpans } from "../src/normalize.js";
@@ -339,24 +340,50 @@ describe("nesting and context", () => {
   });
 
   it("root: true detaches from the ambient span and starts a new trace", async () => {
+    // Simulate a host application with its own global OTel ContextManager.
+    const als = new AsyncLocalStorage<Context>();
+    const cm: ContextManager = {
+      active: () => als.getStore() ?? ROOT_CONTEXT,
+      with: (c, fn, thisArg, ...args) =>
+        als.run(c, () => Reflect.apply(fn, thisArg, args)),
+      bind: <T>(c: Context, target: T): T =>
+        typeof target === "function"
+          ? (((...args: unknown[]) =>
+              als.run(c, () =>
+                Reflect.apply(target as (...a: unknown[]) => unknown, undefined, args),
+              )) as unknown as T)
+          : target,
+      enable() {
+        return this;
+      },
+      disable() {
+        als.disable();
+        return this;
+      },
+    };
+    context.setGlobalContextManager(cm.enable());
     const { client, exporter } = await createClient();
-    const ambient = client.startAgent({ name: "ambient" });
-    const ctx = trace.setSpan(context.active(), ambient.otelSpan);
-    let adoptedTraceId: string | undefined;
-    let detached: ReturnType<typeof client.startAgent> | undefined;
-    context.with(ctx, () => {
-      adoptedTraceId = client.startAgent({ name: "adopted" }).traceId;
-      detached = client.startAgent({ name: "detached", root: true });
-    });
-    expect(adoptedTraceId).toBe(ambient.traceId);
-    expect(detached!.traceId).not.toBe(ambient.traceId);
-    detached!.end();
-    ambient.end();
-    await client.forceFlush();
-    const raw = exporter.getFinishedSpans();
-    const detachedSpan = raw.find((s) => s.name === "detached")!;
-    expect(detachedSpan.parentSpanId).toBeUndefined();
-    await client.shutdown();
+    try {
+      const ambient = client.startAgent({ name: "ambient" });
+      const ctx = trace.setSpan(context.active(), ambient.otelSpan);
+      let adoptedTraceId: string | undefined;
+      let detached: ReturnType<typeof client.startAgent> | undefined;
+      context.with(ctx, () => {
+        adoptedTraceId = client.startAgent({ name: "adopted" }).traceId;
+        detached = client.startAgent({ name: "detached", root: true });
+      });
+      expect(adoptedTraceId).toBe(ambient.traceId);
+      expect(detached!.traceId).not.toBe(ambient.traceId);
+      detached!.end();
+      ambient.end();
+      await client.forceFlush();
+      const raw = exporter.getFinishedSpans();
+      const detachedSpan = raw.find((s) => s.name === "detached")!;
+      expect(detachedSpan.parentSpanId).toBeUndefined();
+    } finally {
+      await client.shutdown();
+      context.disable();
+    }
   });
 
   it("startTool applies defaults and normalizes unknown kinds", async () => {

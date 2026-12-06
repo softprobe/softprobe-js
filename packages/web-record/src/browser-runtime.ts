@@ -1,30 +1,47 @@
-import { SpanKind, trace } from "@opentelemetry/api";
-import { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
-import { XhrInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/xhr";
-import { createSessionSpanProcessor, type SessionProvider } from "@opentelemetry/browser-sdk/session";
-import { startTracesSdk } from "@opentelemetry/browser-sdk/traces";
+import { ProxyTracerProvider, SpanKind, trace, type Tracer } from "@opentelemetry/api";
+import { defaultResource, resourceFromAttributes } from "@opentelemetry/resources";
 import {
+  AlwaysOnSampler,
+  TracerProvider,
   type ReadableSpan,
   type Span,
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
-import type { CausedHttpTrace, HttpBodyCaptureOptions } from "./types.js";
 import type { ResourceAttributes } from "@softprobe/tracing";
-import {
-  createHttpBodyCaptureHooks,
-  resolveEffectiveOrigins,
-} from "./http-body-capture.js";
+import type { CausedHttpTrace, HttpBodyCaptureOptions } from "./types.js";
+import { createHttpBodyCaptureHooks } from "./http-body-capture.js";
 import { BrowserOtlpProtoSpanExporter } from "./otlp-exporter.js";
-import type { WebSessionState } from "./session-state.js";
+import type { SessionProvider, WebSessionState } from "./session-state.js";
 import { SpanLifecycleProcessor } from "./span-lifecycle.js";
 
 const SCOPE_NAME = "softprobe.web.record";
 const SCOPE_VERSION = "0.1.0";
+const SESSION_ID = "session.id";
 const SOFTPROBE_SESSION_ID = "sp.session.id";
+
+const NOOP_TRACER_PROVIDER_REF = new ProxyTracerProvider().getDelegate();
+
+function getGlobalTracerProviderDelegate(): unknown {
+  const tp = trace.getTracerProvider() as { getDelegate?: () => unknown };
+  if (typeof tp?.getDelegate === "function") {
+    return tp.getDelegate();
+  }
+  return tp;
+}
+
+function isNoopGlobalTracerProvider(): boolean {
+  const delegate = getGlobalTracerProviderDelegate();
+  if (!delegate) return true;
+  if (delegate === NOOP_TRACER_PROVIDER_REF) return true;
+  const ctorName = (delegate as { constructor?: { name?: string } })?.constructor?.name;
+  return ctorName === "NoopTracerProvider";
+}
 
 export type BrowserRuntimeOptions = {
   ingestionKey?: string;
+  /** @deprecated Legacy alias accepted in older tests; prefer `ingestionKey`. */
+  apiKey?: string;
   otlpEndpoint: string;
   otlpHeaders?: Record<string, string>;
   resourceAttributes?: ResourceAttributes;
@@ -32,6 +49,9 @@ export type BrowserRuntimeOptions = {
   agentName?: string;
   environment?: string;
   apiOrigins?: string[];
+  propagateTraceHeaderCorsUrls?: Array<string | RegExp>;
+  propagateTracestateCorsUrls?: Array<string | RegExp>;
+  registerGlobalProvider?: boolean;
   httpBodyCapture?: boolean | HttpBodyCaptureOptions;
   onSessionId?: (sessionId: string) => void;
   onHttpSpanStart?: (info: {
@@ -45,7 +65,7 @@ export type BrowserRuntimeOptions = {
 };
 
 export type BrowserRuntime = {
-  tracer: ReturnType<typeof trace.getTracer>;
+  tracer: Tracer;
   hasPendingTelemetry: () => boolean;
   waitForIdle: () => Promise<void>;
   forceFlush: () => Promise<void>;
@@ -56,9 +76,9 @@ export type BrowserRuntime = {
 };
 
 /**
- * Starts the official browser trace SDK and its official Fetch/XHR
- * instrumentations. OTel owns HTTP spans, context propagation, batching, and
- * OTLP protobuf encoding; BrowserOtlpProtoSpanExporter owns HTTP export.
+ * Starts a private OpenTelemetry `TracerProvider` and URL-aware Fetch/XHR
+ * instrumentation without hijacking customer global OTel providers, propagators,
+ * or context managers.
  */
 export function createBrowserRuntime(
   options: BrowserRuntimeOptions,
@@ -66,22 +86,13 @@ export function createBrowserRuntime(
   exporterOverride?: SpanExporter,
 ): BrowserRuntime {
   const lifecycle = new SpanLifecycleProcessor();
-  const sessionProcessor = createSessionSpanProcessor(sessionState);
   const softprobeSessionProcessor = new SoftprobeSessionAttributeProcessor(sessionState);
-  const bodyHooks = createHttpBodyCaptureHooks({
-    apiOrigins: options.apiOrigins,
-    httpBodyCapture: options.httpBodyCapture,
-    collectorUrl: options.otlpEndpoint,
-    getTracer: () => trace.getTracer(SCOPE_NAME, SCOPE_VERSION),
-    getSessionId: () => sessionState.getSessionId(),
-    onSessionId: options.onSessionId,
-  });
   const collectorUrl = new URL(options.otlpEndpoint);
   const otlpExporter = exporterOverride
     ? null
     : new BrowserOtlpProtoSpanExporter({
         url: collectorUrl.toString(),
-        ingestionKey: options.ingestionKey ?? "",
+        ingestionKey: options.ingestionKey ?? options.apiKey ?? "",
         headers: options.otlpHeaders,
       });
   const exporter = exporterOverride ?? otlpExporter!;
@@ -90,7 +101,6 @@ export function createBrowserRuntime(
     maxExportBatchSize: 512,
   });
   const processors: SpanProcessor[] = [
-    sessionProcessor,
     softprobeSessionProcessor,
     ...(options.onHttpSpanStart || options.onHttpSpan
       ? [new HttpSpanObserverProcessor(options.onHttpSpanStart, options.onHttpSpan)]
@@ -98,46 +108,49 @@ export function createBrowserRuntime(
     lifecycle,
     batchProcessor,
   ];
-  const filter = createUrlFilter(
-    resolveEffectiveOrigins(options.apiOrigins, options.httpBodyCapture),
-    collectorUrl,
-  );
-  const sdk = startTracesSdk({
-    serviceName: options.serviceName,
-    resourceAttributes: {
-      ...(options.agentName?.trim()
-        ? { "agent.name": options.agentName.trim() }
-        : {}),
-      ...(options.environment
-        ? { "deployment.environment.name": options.environment }
-        : {}),
-      ...(options.resourceAttributes ?? {}),
-    },
-    processors,
-    instrumentations: [
-      new FetchInstrumentation({
-        ignoreUrls: filter.ignoreUrls,
-        propagateTraceHeaderCorsUrls: filter.propagateUrls,
-        sanitizeUrl: sanitizeUrl,
-        requestHook: bodyHooks.fetch.requestHook,
-        applyCustomAttributesOnSpan: bodyHooks.fetch.applyCustomAttributesOnSpan,
-      }),
-      new XhrInstrumentation({
-        ignoreUrls: filter.ignoreUrls,
-        propagateTraceHeaderCorsUrls: filter.propagateUrls,
-        sanitizeUrl: sanitizeUrl,
-        applyCustomAttributesOnSpan: bodyHooks.xhr.applyCustomAttributesOnSpan,
-      }),
-    ],
+
+  const resourceAttrs: Record<string, string | number | boolean> = {
+    ...(options.serviceName ? { "service.name": options.serviceName } : {}),
+    ...(options.agentName?.trim()
+      ? { "agent.name": options.agentName.trim() }
+      : {}),
+    ...(options.environment
+      ? { "deployment.environment.name": options.environment }
+      : {}),
+    ...(options.resourceAttributes ?? {}),
+  };
+  const resource = defaultResource().merge(resourceFromAttributes(resourceAttrs));
+  // Use AlwaysOnSampler explicitly so adopting an unsampled (`-00`) customer `traceparent`
+  // still records Softprobe's private HTTP & body spans without changing the customer's header.
+  const provider = new TracerProvider({
+    resource,
+    spanProcessors: processors,
+    sampler: new AlwaysOnSampler(),
   });
 
-  if (sdk.invalidConfig) {
-    throw new Error("[@softprobe/web-record] OpenTelemetry rejected its trace configuration.");
+  // Never hijack customer global OTel providers/propagators/contextManagers by default.
+  let registeredGlobal = false;
+  if (options.registerGlobalProvider === true && isNoopGlobalTracerProvider()) {
+    trace.setGlobalTracerProvider(provider);
+    registeredGlobal = getGlobalTracerProviderDelegate() === provider;
   }
-  bodyHooks.fetch.installObserver();
+
+  const tracer = provider.getTracer(SCOPE_NAME, SCOPE_VERSION);
+
+  const bodyHooks = createHttpBodyCaptureHooks({
+    apiOrigins: options.apiOrigins,
+    propagateTraceHeaderCorsUrls: options.propagateTraceHeaderCorsUrls,
+    propagateTracestateCorsUrls: options.propagateTracestateCorsUrls,
+    httpBodyCapture: options.httpBodyCapture,
+    collectorUrl: options.otlpEndpoint,
+    getTracer: () => tracer,
+    getSessionId: () => sessionState.getSessionId(),
+    onSessionId: options.onSessionId,
+  });
+  bodyHooks.install();
 
   const runtime: BrowserRuntime = {
-    tracer: trace.getTracer(SCOPE_NAME, SCOPE_VERSION),
+    tracer,
     hasPendingTelemetry: () => lifecycle.hasPendingSpans(),
     waitForIdle: () => lifecycle.waitForIdle(),
     forceFlush: async () => {
@@ -164,7 +177,10 @@ export function createBrowserRuntime(
     setSessionId: (sessionId) => sessionState.setSessionId(sessionId),
     shutdown: async () => {
       bodyHooks.dispose();
-      await sdk.shutdown();
+      await provider.shutdown();
+      if (registeredGlobal && getGlobalTracerProviderDelegate() === provider) {
+        trace.disable();
+      }
     },
   };
   return runtime;
@@ -175,7 +191,10 @@ class SoftprobeSessionAttributeProcessor implements SpanProcessor {
 
   onStart(span: Span): void {
     const sessionId = this.sessionProvider.getSessionId();
-    if (sessionId) span.setAttribute(SOFTPROBE_SESSION_ID, sessionId);
+    if (sessionId) {
+      span.setAttribute(SESSION_ID, sessionId);
+      span.setAttribute(SOFTPROBE_SESSION_ID, sessionId);
+    }
   }
 
   onEnd(_span: ReadableSpan): void {}
@@ -267,42 +286,6 @@ class HttpSpanObserverProcessor implements SpanProcessor {
   shutdown(): Promise<void> {
     return Promise.resolve();
   }
-}
-
-function createUrlFilter(
-  origins: string[],
-  collectorUrl: URL,
-): {
-  ignoreUrls: RegExp[];
-  propagateUrls: RegExp[];
-} {
-  const allowlistPattern = origins.map(escapeRegExp).join("|");
-  const ignoreUnselected = origins.length
-    ? new RegExp(`^(?!(?:${allowlistPattern})(?:[/?#]|$))`)
-    : /^/;
-  const collectorPath = collectorUrl.pathname.replace(/\/+$/, "") || "/";
-  const ignoreCollector = new RegExp(
-    `^${escapeRegExp(collectorUrl.origin + collectorPath)}(?:[?#]|$)`,
-  );
-  return {
-    ignoreUrls: [ignoreUnselected, ignoreCollector],
-    propagateUrls: origins.map((origin) =>
-      new RegExp(`^${escapeRegExp(origin)}(?:[/?#]|$)`),
-    ),
-  };
-}
-
-function sanitizeUrl(rawUrl: string): string {
-  try {
-    const url = new URL(rawUrl, typeof location === "undefined" ? undefined : location.href);
-    return `${url.origin}${url.pathname}`;
-  } catch {
-    return "";
-  }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 class BrowserSpanBatcher implements SpanProcessor {

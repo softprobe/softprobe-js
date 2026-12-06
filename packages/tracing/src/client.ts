@@ -5,6 +5,10 @@ import {
   DiagLogLevel,
   ROOT_CONTEXT,
   trace,
+  type Context,
+  type Span,
+  type SpanOptions,
+  type Tracer,
 } from "@opentelemetry/api";
 import { suppressTracing } from "@opentelemetry/core";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -30,10 +34,15 @@ import {
   type ObservationRuntime,
 } from "./observation.js";
 import {
-  BaggageSessionSpanProcessor,
   createSoftprobePropagator,
-  ensureActiveContextManager,
+  createSoftprobeSpanProcessor,
+  getGlobalTracerProviderDelegate,
+  isNoopGlobalTracerProvider,
+  registerSoftprobeGlobalProviderMarker,
+  resolveSoftprobeSpanParentContext,
+  unregisterSoftprobeGlobalProviderMarker,
   withAttributes as withAttributesFn,
+  withSoftprobeSpan,
 } from "./propagation.js";
 import {
   DEFAULT_THELAKE_BASE_URL,
@@ -56,6 +65,75 @@ import type {
   StartObservationOptions,
   StartToolOptions,
 } from "./types.js";
+
+function createSoftprobeTracer(
+  delegate: Tracer,
+  propagateToGlobalContext: boolean,
+): Tracer {
+  function startSpan(
+    name: string,
+    options?: SpanOptions,
+    explicitCtx?: Context,
+  ): Span {
+    const parentCtx = options?.root
+      ? resolveSoftprobeSpanParentContext({
+          root: true,
+          explicitContext: explicitCtx,
+        })
+      : resolveSoftprobeSpanParentContext({ explicitContext: explicitCtx });
+    return delegate.startSpan(name, options, parentCtx);
+  }
+
+  function startActiveSpan<F extends (span: Span) => unknown>(
+    name: string,
+    fn: F,
+  ): ReturnType<F>;
+  function startActiveSpan<F extends (span: Span) => unknown>(
+    name: string,
+    options: SpanOptions,
+    fn: F,
+  ): ReturnType<F>;
+  function startActiveSpan<F extends (span: Span) => unknown>(
+    name: string,
+    options: SpanOptions,
+    ctx: Context,
+    fn: F,
+  ): ReturnType<F>;
+  function startActiveSpan<F extends (span: Span) => unknown>(
+    name: string,
+    arg2: SpanOptions | F,
+    arg3?: Context | F,
+    arg4?: F,
+  ): ReturnType<F> {
+    let options: SpanOptions | undefined;
+    let explicitCtx: Context | undefined;
+    let fn: F;
+
+    if (typeof arg2 === "function") {
+      fn = arg2;
+    } else if (typeof arg3 === "function") {
+      options = arg2;
+      fn = arg3;
+    } else {
+      options = arg2;
+      explicitCtx = arg3;
+      fn = arg4 as F;
+    }
+
+    const span = startSpan(name, options, explicitCtx);
+    return withSoftprobeSpan(
+      span,
+      () => fn(span),
+      propagateToGlobalContext,
+      Boolean(options?.root),
+    ) as ReturnType<F>;
+  }
+
+  return {
+    startSpan,
+    startActiveSpan,
+  };
+}
 
 export interface SoftprobeClientOptions extends SoftprobeConfig {
   /** Ingestion Key (`spk_...`). */
@@ -84,7 +162,8 @@ export interface SoftprobeClientOptions extends SoftprobeConfig {
   enableDiag?: boolean;
   /**
    * Register this client's provider as the global OTEL provider.
-   * Disable when sharing an application-owned NodeSDK / tracer.
+   * Defaults to `false` so Softprobe never hijacks or conflicts with a
+   * customer-owned OpenTelemetry SDK / tracer / propagator.
    */
   registerProvider?: boolean;
   /** Disable the global tracer API on shutdown (only if this client registered it). */
@@ -120,7 +199,8 @@ export class SoftprobeClient {
     }
 
     const explicitOtlp = overrides.otlp ?? {};
-    const tracesEndpoint = explicitOtlp.tracesEndpoint ??
+    const tracesEndpoint =
+      explicitOtlp.tracesEndpoint ??
       overrides.otlpEndpoint ??
       (explicitOtlp.endpoint
         ? deriveOtlpEndpoint(explicitOtlp.endpoint)
@@ -166,8 +246,9 @@ export class SoftprobeClient {
       baseUrl,
       otlp,
       otlpEndpoint: tracesEndpoint,
-      resourceAttributes:
-        Object.keys(resourceAttributes).length ? resourceAttributes : undefined,
+      resourceAttributes: Object.keys(resourceAttributes).length
+        ? resourceAttributes
+        : undefined,
     });
   }
 
@@ -183,7 +264,8 @@ export class SoftprobeClient {
     }
     const baseUrl = rawBaseUrl.trim();
     validateOtlpProtocol(options.otlp?.protocol);
-    const otlpEndpoint = options.otlp?.tracesEndpoint?.trim() ||
+    const otlpEndpoint =
+      options.otlp?.tracesEndpoint?.trim() ||
       options.otlpEndpoint?.trim() ||
       deriveOtlpEndpoint(options.otlp?.endpoint ?? DEFAULT_THELAKE_BASE_URL);
     if (!options.spanExporter && !otlpEndpoint) {
@@ -213,11 +295,9 @@ export class SoftprobeClient {
       options.spanExporter ??
       new OTLPTraceExporter({
         url: otlpEndpoint,
-        headers: mergeOtlpHeaders(
-          options.otlp?.headers,
-          options.headers,
-          { Authorization: `Bearer ${ingestionKey}` },
-        ),
+        headers: mergeOtlpHeaders(options.otlp?.headers, options.headers, {
+          Authorization: `Bearer ${ingestionKey}`,
+        }),
         timeoutMillis: options.timeoutMs ?? 10_000,
       });
     const rawExporter: SpanExporter = {
@@ -238,10 +318,7 @@ export class SoftprobeClient {
     const exporter: SpanExporter = retryExport
       ? new RetryingSpanExporter(rawExporter, {
           // Keep retries inside BatchSpanProcessor exportTimeoutMillis.
-          budgetMs: Math.max(
-            5_000,
-            (options.timeoutMs ?? 30_000) - 5_000,
-          ),
+          budgetMs: Math.max(5_000, (options.timeoutMs ?? 30_000) - 5_000),
         })
       : rawExporter;
 
@@ -259,29 +336,60 @@ export class SoftprobeClient {
     this.provider = new NodeTracerProvider({
       resource: new Resource(resourceAttrs),
     });
-    this.provider.addSpanProcessor(new BaggageSessionSpanProcessor());
+    this.provider.addSpanProcessor(createSoftprobeSpanProcessor());
     for (const extraProcessor of options.spanProcessors ?? []) {
       this.provider.addSpanProcessor(extraProcessor);
     }
     this.provider.addSpanProcessor(processor);
-    this.registeredProvider = options.registerProvider ?? true;
-    this.disableGlobalTracerOnShutdown =
-      options.disableGlobalTracerOnShutdown ?? this.registeredProvider;
-    if (this.registeredProvider) {
+    // Default false: never hijack or race with a customer's global OTel SDK.
+    const requestedRegister = options.registerProvider ?? false;
+    let actuallyRegistered = false;
+    if (requestedRegister && isNoopGlobalTracerProvider()) {
       this.provider.register({
         propagator: createSoftprobePropagator(),
       });
-    } else {
-      ensureActiveContextManager();
+      actuallyRegistered = getGlobalTracerProviderDelegate() === this.provider;
+      if (actuallyRegistered) {
+        registerSoftprobeGlobalProviderMarker(this.provider);
+      }
+    }
+    this.registeredProvider = actuallyRegistered;
+    this.disableGlobalTracerOnShutdown = actuallyRegistered
+      ? (options.disableGlobalTracerOnShutdown ?? true)
+      : false;
+
+    const rawGetTracer = this.provider.getTracer.bind(this.provider);
+    if (actuallyRegistered) {
+      // Wrap provider.getTracer so global `trace.getTracer("ai")` in explicit
+      // `registerProvider: true` greenfield mode also reads Softprobe ALS while
+      // preserving all SDK Tracer properties.
+      this.provider.getTracer = (
+        name: string,
+        version?: string,
+        tracerOptions?: { schemaUrl?: string },
+      ) => {
+        const sdkTracer = rawGetTracer(name, version, tracerOptions);
+        const softprobeTracer = createSoftprobeTracer(sdkTracer, true);
+        return new Proxy(sdkTracer, {
+          get(target, prop, receiver) {
+            if (prop === "startSpan") return softprobeTracer.startSpan;
+            if (prop === "startActiveSpan") return softprobeTracer.startActiveSpan;
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      };
     }
 
+    const rawTracer = rawGetTracer("@softprobe/tracing", "0.1.0");
     this.runtime = {
-      tracer: this.provider.getTracer("@softprobe/tracing", "0.1.0"),
+      tracer: createSoftprobeTracer(rawTracer, this.registeredProvider),
       redactKeys: options.redactKeys ?? defaultRedactKeys(),
       sessionId: options.sessionId,
       userId: options.userId,
       release: options.release,
       tags: options.tags,
+      propagateToGlobalContext: this.registeredProvider,
     };
 
     this.scoreTransport =
@@ -294,7 +402,7 @@ export class SoftprobeClient {
       );
   }
 
-  get tracer() {
+  get tracer(): Tracer {
     return this.runtime.tracer;
   }
 
@@ -426,7 +534,11 @@ export class SoftprobeClient {
     if (this.shutDown) return;
     this.shutDown = true;
     await this.provider.shutdown();
-    if (this.disableGlobalTracerOnShutdown) {
+    unregisterSoftprobeGlobalProviderMarker(this.provider);
+    if (
+      this.disableGlobalTracerOnShutdown &&
+      getGlobalTracerProviderDelegate() === this.provider
+    ) {
       trace.disable();
     }
   }

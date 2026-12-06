@@ -14,6 +14,10 @@ afterEach(async () => {
   propagation.disable();
   runtime = null;
   exporter = null;
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "visible",
+  });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

@@ -32,10 +32,9 @@
   },
   "dependencies": {
     "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/browser-instrumentation": "0.9.0",
-    "@opentelemetry/browser-sdk": "0.6.0",
     "@opentelemetry/core": "2.12.0",
     "@opentelemetry/otlp-transformer": "0.223.0",
+    "@opentelemetry/resources": "2.12.0",
     "@opentelemetry/sdk-trace": "2.12.0",
     "@rrweb/packer": "2.2.2",
     "@rrweb/types": "2.2.2",
