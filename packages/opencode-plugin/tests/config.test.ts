@@ -76,7 +76,7 @@ describe("loadSoftprobeCredentials", () => {
       otlpEndpoint: "http://127.0.0.1:8091/v1/traces",
       otlp: {
         tracesEndpoint: "http://127.0.0.1:8091/v1/traces",
-        protocol: "http/protobuf",
+        protocol: "http/json",
       },
       environment: "staging",
       userId: "dev",

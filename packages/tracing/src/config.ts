@@ -118,11 +118,16 @@ function headersFromObject(value: unknown): Record<string, string> | undefined {
   return result;
 }
 
-export function validateOtlpProtocol(value: unknown): "http/protobuf" {
+export function validateOtlpProtocol(value: unknown): "http/json" {
   const protocol = asNonEmptyString(value)?.toLowerCase();
-  if (!protocol || protocol === "http/protobuf") return "http/protobuf";
+  // TheLake's ingest accepts both protobuf and JSON requests but always responds
+  // with JSON. We export over JSON (http/json) so the response can be parsed; the
+  // historical "http/protobuf" value is accepted as a no-op alias.
+  if (!protocol || protocol === "http/json" || protocol === "http/protobuf") {
+    return "http/json";
+  }
   throw new Error(
-    `Unsupported OTLP protocol "${protocol}". The Softprobe exporter supports http/protobuf.`,
+    `Unsupported OTLP protocol "${protocol}". The Softprobe exporter supports http/json.`,
   );
 }
 

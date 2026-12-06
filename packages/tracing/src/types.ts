@@ -30,8 +30,8 @@ export type OtlpExportOptions = {
   endpoint?: string;
   /** Exact traces URL, used as written. */
   tracesEndpoint?: string;
-  /** Softprobe exporters support OTLP HTTP with protobuf encoding. */
-  protocol?: "http/protobuf";
+  /** Softprobe exporters use OTLP HTTP JSON; "http/protobuf" is accepted as a legacy alias. */
+  protocol?: "http/json" | "http/protobuf";
   /** Additional OTLP request headers; not sent to the score API. */
   headers?: Record<string, string>;
 };

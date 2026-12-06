@@ -174,6 +174,66 @@ it("uses official Fetch instrumentation and emits one HTTP span plus a redacted 
   expect(JSON.stringify(spans.map((span) => span.attributes))).not.toContain("token=private");
 });
 
+it("stamps http.request.method and http.response.status_code on a bodyless GET not in the body-capture allowlist", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"internal error"}', {
+    status: 500,
+    headers: { "Content-Type": "application/json" },
+  })));
+
+  const { runtime: browserRuntime, exporter: memoryExporter } = startRuntime();
+  const response = await fetch("https://api.example.test/api/orders", { method: "GET" });
+  expect(response.status).toBe(500);
+
+  await browserRuntime.waitForIdle();
+  await browserRuntime.forceFlush();
+
+  const spans = memoryExporter.getFinishedSpans();
+  const httpSpans = spans.filter((span) => span.kind === 2);
+  expect(httpSpans).toHaveLength(1);
+  const parent = httpSpans[0]!;
+  expect(parent.name).toBe("GET");
+  expect(parent.attributes["http.request.method"]).toBe("GET");
+  expect(parent.attributes["http.response.status_code"]).toBe(500);
+  // GET /api/orders is not on the POST-only allowlist → no body child span.
+  expect(spans.find((span) => span.name === "softprobe.http.body.capture")).toBeUndefined();
+});
+
+it("captures GET response body for an allowlisted route", async () => {
+  const encoder = new TextEncoder();
+  const apiResponse = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"error":"bad request"}'));
+      controller.close();
+    },
+  }), { status: 400, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", vi.fn(async () => apiResponse));
+
+  const memoryExporter = new InMemorySpanExporter();
+  const sessionState = createWebSessionState("journey-get");
+  const browserRuntime = createBrowserRuntime({
+    ingestionKey: "agent-key",
+    otlpEndpoint: "https://collector.example.test/v1/traces",
+    serviceName: "travel-ota-web",
+    apiOrigins: ["https://api.example.test"],
+    httpBodyCapture: { routes: [{ origin: "https://api.example.test", method: "GET", path: "/api/errors" }] },
+  }, sessionState, memoryExporter);
+  runtime = browserRuntime;
+
+  const response = await fetch("https://api.example.test/api/errors", { method: "GET" });
+  expect(response.status).toBe(400);
+  await browserRuntime.waitForIdle();
+  await browserRuntime.forceFlush();
+
+  const spans = memoryExporter.getFinishedSpans();
+  const httpSpans = spans.filter((span) => span.kind === 2);
+  expect(httpSpans).toHaveLength(1);
+  expect(httpSpans[0]?.attributes["http.request.method"]).toBe("GET");
+  expect(httpSpans[0]?.attributes["http.response.status_code"]).toBe(400);
+  const body = spans.find((span) => span.name === "softprobe.http.body.capture");
+  expect(body).toBeDefined();
+  expect(body?.attributes["http.response.body.content"]).toBe('{"error":"bad request"}');
+});
+
 it("uses official XHR instrumentation and reads the body without changing the request", async () => {
   class MockXHR extends EventTarget {
     status = 201;
