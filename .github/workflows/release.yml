@@ -62,6 +62,7 @@ jobs:
             packages/langchain \
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
+            packages/pi \
             packages/web-record \
             packages/e2e
           do
@@ -83,6 +84,7 @@ jobs:
             packages/langchain \
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
+            packages/pi \
             packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
@@ -110,6 +112,7 @@ jobs:
             packages/langchain \
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
+            packages/pi \
             packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
@@ -138,6 +141,7 @@ jobs:
             packages/langchain/package.json \
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
+            packages/pi/package.json \
             packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \
@@ -152,6 +156,7 @@ jobs:
             packages/langchain \
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
+            packages/pi \
             packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
@@ -164,6 +169,7 @@ jobs:
             packages/langchain \
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
+            packages/pi \
             packages/web-record \
             packages/e2e
           do
@@ -174,6 +180,7 @@ jobs:
             packages/langchain/package.json \
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
+            packages/pi/package.json \
             packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \
@@ -189,6 +196,7 @@ jobs:
             packages/langchain/package.json \
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
+            packages/pi/package.json \
             packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \

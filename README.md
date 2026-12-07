@@ -12,6 +12,7 @@ This repository is part of the Softprobe Blackbox ecosystem alongside public sib
 | [`@softprobe/langchain`](packages/langchain) | LangChain callback handler |
 | [`@softprobe/vercel-ai-sdk`](packages/vercel-ai-sdk) | Vercel AI SDK telemetry |
 | [`@softprobe/opencode-plugin`](packages/opencode-plugin) | OpenCode coding-agent plugin |
+| [`@softprobe/pi`](packages/pi) | Pi coding-agent extension |
 | [`@softprobe/opencode-blackbox`](packages/opencode-blackbox) | OpenCode plugin for Softprobe Blackbox |
 | [`@softprobe/blackbox`](packages/blackbox) | CLI for initializing Softprobe Blackbox telemetry |
 | [`@softprobe/react-native`](packages/react-native) | React Native and Expo telemetry and semantic action capture |
