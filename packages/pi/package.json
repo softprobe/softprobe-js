@@ -14,5 +14,6 @@
   "peerDependencies": { "@earendil-works/pi-coding-agent": "^1.8.0" },
   "devDependencies": { "@earendil-works/pi-coding-agent": "1.8.0", "@types/node": "^22.13.10", "typescript": "^5.8.2", "vitest": "^3.0.8" },
   "publishConfig": { "access": "public", "provenance": true },
+  "repository": { "type": "git", "url": "git+https://github.com/softprobe/softprobe-js.git", "directory": "packages/pi" },
   "license": "MIT"
 }
