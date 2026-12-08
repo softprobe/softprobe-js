@@ -9,24 +9,35 @@ import type {
   UpdateGenerationOptions,
   UpdateObservationOptions,
 } from "./types.js";
-import { serializeCaptured } from "./redaction.js";
+import {
+  createSpanAttributeRedactor,
+  serializeCaptured,
+} from "./redaction.js";
 
 export function applyMetadata(
   attrs: Attributes,
   metadata?: Record<string, JsonValue>,
+  redactKeys: string[] = [],
 ): void {
   if (!metadata) return;
+  const redactor =
+    redactKeys.length > 0 ? createSpanAttributeRedactor(redactKeys) : undefined;
   for (const [key, value] of Object.entries(metadata)) {
     if (value === null || value === undefined) continue;
-    if (
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "boolean"
-    ) {
-      attrs[`sp.metadata.${key}`] = value;
+    const attrKey = `sp.metadata.${key}`;
+    if (redactor?.isSensitiveKey(attrKey)) {
+      attrs[attrKey] = "[REDACTED]";
+      continue;
+    }
+    if (typeof value === "string") {
+      attrs[attrKey] = redactor ? (redactor.redactValue(value) as string) : value;
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      attrs[attrKey] = value;
     } else {
-      const serialized = serializeCaptured(value, []);
-      if (serialized !== undefined) attrs[`sp.metadata.${key}`] = serialized;
+      const serialized = redactor
+        ? JSON.stringify(redactor.redactValue(value))
+        : serializeCaptured(value, []);
+      if (serialized !== undefined) attrs[attrKey] = serialized;
     }
   }
 }
@@ -79,7 +90,7 @@ export function buildObservationAttributes(
   if (tags) attrs["sp.tags"] = tags;
   if (version) attrs["sp.version"] = version;
   if (traceName) attrs["sp.trace.name"] = traceName;
-  applyMetadata(attrs, metadata);
+  applyMetadata(attrs, metadata, defaults.redactKeys);
 
   const input = serializeCaptured(options.input, defaults.redactKeys);
   const output = serializeCaptured(options.output, defaults.redactKeys);

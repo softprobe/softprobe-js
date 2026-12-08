@@ -20,6 +20,7 @@ import {
   initVercelAiTelemetry,
   installIncomingHttpContextPropagation,
   SoftprobeVercelAiSdkIntegration,
+  SoftprobeVercelAiSpanProcessor,
 } from "../src/integration.js";
 
 describe("createSoftprobeObservationAttributes", () => {
@@ -465,5 +466,319 @@ describe("createSoftprobeObservationAttributes", () => {
       ]);
       await client.shutdown();
     }
+  });
+
+  it("redacts sensitive keys inside JSON-serialized string attributes and events on Vercel AI SDK spans", async () => {
+    const exporter = new InMemorySpanExporter();
+    const telemetry = initVercelAiTelemetry({
+      ingestionKey: "spk_test_redact",
+      serviceName: "vercel-redact-test",
+      spanExporter: exporter,
+      useSimpleProcessor: true,
+      registerProvider: false,
+    });
+
+    try {
+      const tracer = telemetry.tracer!;
+      tracer.startActiveSpan(
+        "ai.generateText",
+        {
+          attributes: {
+            "ai.operationId": "ai.generateText",
+            "ai.telemetry.metadata.sessionId": "ses_redact_1",
+            "ai.telemetry.metadata.secret": "meta-secret-val",
+            "ai.telemetry.metadata.payload":
+              '{"authorization":"Bearer meta-jwt","env":"staging"}',
+            "ai.prompt.messages": JSON.stringify([
+              {
+                role: "user",
+                content: '{"token":"prompt-tok-secret","msg":"check order"}',
+              },
+            ]),
+          },
+        },
+        (parentSpan) => {
+          tracer.startActiveSpan(
+            "ai.toolCall",
+            {
+              attributes: {
+                "ai.operationId": "ai.toolCall",
+                "ai.toolCall.name": "lookup_order",
+                "ai.toolCall.id": "call_v_1",
+                "ai.toolCall.args":
+                  '{"password":"vercel-secret-pw","query":"status"}',
+              },
+            },
+            (toolSpan) => {
+              toolSpan.setAttribute(
+                "ai.toolCall.result",
+                '{"api_key":"sk-tool-res-secret","orderId":"ord-42"}',
+              );
+              toolSpan.addEvent("gen_ai.tool.message", {
+                content: '{"secret":"event-secret","ok":true}',
+              });
+              toolSpan.end();
+            },
+          );
+
+          // Malformed JSON and plain non-JSON tool args must be preserved safely.
+          tracer.startActiveSpan(
+            "ai.toolCall",
+            {
+              attributes: {
+                "ai.operationId": "ai.toolCall",
+                "ai.toolCall.name": "raw_tool",
+                "ai.toolCall.args": '{"password":"broken-json',
+              },
+            },
+            (rawToolSpan) => {
+              rawToolSpan.setAttribute("ai.toolCall.result", "plain non-json");
+              rawToolSpan.end();
+            },
+          );
+
+          parentSpan.setAttribute(
+            "ai.response.toolCalls",
+            JSON.stringify([
+              {
+                toolCallId: "call_v_1",
+                toolName: "lookup_order",
+                args: JSON.stringify({
+                  password: "vercel-nested-pw",
+                  orderId: "ord-42",
+                }),
+              },
+            ]),
+          );
+          parentSpan.setAttribute("ai.usage.promptTokens", 42);
+          parentSpan.setAttribute("gen_ai.usage.input_tokens", 42);
+          parentSpan.end();
+        },
+      );
+
+      await telemetry.forceFlush();
+      const spans = exporter.getFinishedSpans();
+      expect(spans).toHaveLength(3);
+
+      const allJson = JSON.stringify(
+        spans.map((s) => ({
+          name: s.name,
+          attributes: s.attributes,
+          events: s.events,
+        })),
+      );
+      expect(allJson).not.toContain("vercel-secret-pw");
+      expect(allJson).not.toContain("sk-tool-res-secret");
+      expect(allJson).not.toContain("vercel-nested-pw");
+      expect(allJson).not.toContain("prompt-tok-secret");
+      expect(allJson).not.toContain("meta-secret-val");
+      expect(allJson).not.toContain("Bearer meta-jwt");
+      expect(allJson).not.toContain("event-secret");
+
+      const lookupSpan = spans.find(
+        (s) => s.attributes["ai.toolCall.name"] === "lookup_order",
+      )!;
+      expect(
+        JSON.parse(lookupSpan.attributes["ai.toolCall.args"] as string),
+      ).toEqual({
+        password: "[REDACTED]",
+        query: "status",
+      });
+      expect(
+        JSON.parse(lookupSpan.attributes["ai.toolCall.result"] as string),
+      ).toEqual({
+        api_key: "[REDACTED]",
+        orderId: "ord-42",
+      });
+      expect(
+        JSON.parse(
+          lookupSpan.events[0]!.attributes!.content as string,
+        ),
+      ).toEqual({
+        secret: "[REDACTED]",
+        ok: true,
+      });
+
+      const rawSpan = spans.find(
+        (s) => s.attributes["ai.toolCall.name"] === "raw_tool",
+      )!;
+      expect(rawSpan.attributes["ai.toolCall.args"]).toBe(
+        '{"password":"broken-json',
+      );
+      expect(rawSpan.attributes["ai.toolCall.result"]).toBe("plain non-json");
+
+      const genSpan = spans.find((s) => s.name === "ai.generateText")!;
+      expect(genSpan.attributes["ai.telemetry.metadata.secret"]).toBe(
+        "[REDACTED]",
+      );
+      expect(genSpan.attributes["sp.metadata.secret"]).toBe("[REDACTED]");
+      expect(
+        JSON.parse(genSpan.attributes["sp.metadata.payload"] as string),
+      ).toEqual({
+        authorization: "[REDACTED]",
+        env: "staging",
+      });
+      const responseToolCalls = JSON.parse(
+        genSpan.attributes["ai.response.toolCalls"] as string,
+      ) as Array<{ args: string }>;
+      expect(JSON.parse(responseToolCalls[0]!.args)).toEqual({
+        password: "[REDACTED]",
+        orderId: "ord-42",
+      });
+      const promptMsgs = JSON.parse(
+        genSpan.attributes["ai.prompt.messages"] as string,
+      ) as Array<{ content: string }>;
+      expect(JSON.parse(promptMsgs[0]!.content)).toEqual({
+        token: "[REDACTED]",
+        msg: "check order",
+      });
+      // Non-secret usage & identity attributes remain intact.
+      expect(genSpan.attributes["ai.usage.promptTokens"]).toBe(42);
+      expect(genSpan.attributes["gen_ai.usage.input_tokens"]).toBe(42);
+      expect(genSpan.attributes["session.id"]).toBe("ses_redact_1");
+    } finally {
+      await telemetry.shutdown();
+    }
+  });
+
+  it("redacts sensitive runtimeContext metadata in createSoftprobeObservationAttributes before serializing objects", () => {
+    const circularObj: Record<string, unknown> = {
+      secret: "ctx-circular-secret",
+      keep: 1,
+    };
+    circularObj.self = circularObj;
+
+    const circularSecret: Record<string, unknown> = { raw: "never-serialize" };
+    circularSecret.self = circularSecret;
+
+    const attrs = createSoftprobeObservationAttributes({
+      spanType: "tool.call",
+      runtimeContext: {
+        toolName: "lookup",
+        password: circularSecret,
+        payload: '{"api_key":"ctx-api-key","safe":"ok"}',
+        nestedObj: { secret: "ctx-nested-secret", keep: 1 },
+        circularObj,
+        timestamp: new Date("2026-01-01T00:00:00.000Z"),
+      },
+    });
+    expect(attrs["sp.metadata.password"]).toBe("[REDACTED]");
+    expect(JSON.parse(attrs["sp.metadata.payload"] as string)).toEqual({
+      api_key: "[REDACTED]",
+      safe: "ok",
+    });
+    expect(JSON.parse(attrs["sp.metadata.nestedObj"] as string)).toEqual({
+      secret: "[REDACTED]",
+      keep: 1,
+    });
+    expect(attrs["sp.metadata.circularObj"]).not.toContain(
+      "ctx-circular-secret",
+    );
+    expect(JSON.parse(attrs["sp.metadata.circularObj"] as string)).toEqual({
+      secret: "[REDACTED]",
+      keep: 1,
+      self: "[Circular]",
+    });
+    expect(attrs["sp.metadata.timestamp"]).toBe('"2026-01-01T00:00:00.000Z"');
+  });
+
+  it("respects custom redactKeys in initVercelAiTelemetry and copies redactKeys defensively", async () => {
+    const exporter = new InMemorySpanExporter();
+    const customKeys = ["custom_secret"];
+    const telemetry = initVercelAiTelemetry({
+      ingestionKey: "spk_test_custom_redact",
+      spanExporter: exporter,
+      useSimpleProcessor: true,
+      registerProvider: false,
+      redactKeys: customKeys,
+    });
+    // Mutating caller's array must not affect redaction.
+    customKeys.length = 0;
+
+    try {
+      telemetry.tracer!.startActiveSpan(
+        "ai.toolCall",
+        {
+          attributes: {
+            "ai.operationId": "ai.toolCall",
+            "ai.toolCall.args":
+              '{"custom_secret":"shh","password":"kept-when-overridden"}',
+          },
+        },
+        (span) => span.end(),
+      );
+      await telemetry.forceFlush();
+      const [span] = exporter.getFinishedSpans();
+      expect(
+        JSON.parse(span!.attributes["ai.toolCall.args"] as string),
+      ).toEqual({
+        custom_secret: "[REDACTED]",
+        password: "kept-when-overridden",
+      });
+    } finally {
+      await telemetry.shutdown();
+    }
+  });
+
+  it("redacts Vercel AI span attributes and events when SoftprobeVercelAiSpanProcessor is used standalone and handles frozen attributes safely", () => {
+    const processor = new SoftprobeVercelAiSpanProcessor();
+    const fakeSpan = {
+      name: "ai.toolCall",
+      attributes: {
+        "ai.operationId": "ai.toolCall",
+        "ai.toolCall.args": '{"password":"standalone-pw","query":"status"}',
+        "ai.toolCall.result": '{"api_key":"standalone-key","ok":true}',
+        "ai.telemetry.metadata.token": "standalone-meta-tok",
+      } as Record<string, unknown>,
+      events: [
+        {
+          name: "gen_ai.tool.message",
+          attributes: {
+            content: '{"secret":"standalone-ev-secret","keep":true}',
+          } as Record<string, unknown>,
+        },
+      ],
+    };
+
+    processor.onEnd(fakeSpan);
+
+    expect(JSON.parse(fakeSpan.attributes["ai.toolCall.args"] as string)).toEqual({
+      password: "[REDACTED]",
+      query: "status",
+    });
+    expect(
+      JSON.parse(fakeSpan.attributes["ai.toolCall.result"] as string),
+    ).toEqual({
+      api_key: "[REDACTED]",
+      ok: true,
+    });
+    expect(fakeSpan.attributes["ai.telemetry.metadata.token"]).toBe(
+      "[REDACTED]",
+    );
+    expect(
+      JSON.parse(fakeSpan.events[0]!.attributes.content as string),
+    ).toEqual({
+      secret: "[REDACTED]",
+      keep: true,
+    });
+
+    // Frozen span.attributes & event.attributes must never throw in onEnd.
+    const frozenSpan = {
+      name: "ai.toolCall",
+      attributes: Object.freeze({
+        "ai.operationId": "ai.toolCall",
+        "ai.telemetry.metadata.sessionId": "ses_frozen",
+        "ai.toolCall.args": '{"password":"frozen-pw"}',
+      }),
+      events: [
+        {
+          name: "gen_ai.tool.message",
+          attributes: Object.freeze({
+            content: '{"secret":"frozen-ev"}',
+          }),
+        },
+      ],
+    };
+    expect(() => processor.onEnd(frozenSpan)).not.toThrow();
   });
 });

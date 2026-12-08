@@ -6,5 +6,6 @@ export {
   installIncomingHttpContextPropagation,
   type SoftprobePrompt,
   type SoftprobeVercelAiSdkIntegrationOptions,
+  type SoftprobeVercelAiSpanProcessorOptions,
   type OpenTelemetrySpanType,
 } from "./integration.js";

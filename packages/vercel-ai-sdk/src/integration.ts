@@ -15,6 +15,8 @@ import {
   SoftprobeClient,
   SP_REPLAY_SIG_HEADER,
   buildOutgoingSoftprobeHeaders,
+  createSpanAttributeRedactor,
+  defaultRedactKeys,
   extractTraceContext,
   getPropagatedAttributes,
   getSoftprobeAlsState,
@@ -25,7 +27,9 @@ import {
   mergeBaggageHeaderValues,
   withAttributes,
   withExtractedHeaders,
+  type JsonValue,
   type SoftprobeClientOptions,
+  type SpanAttributeRedactor,
 } from "@softprobe/tracing";
 
 export type SoftprobePrompt = {
@@ -46,6 +50,7 @@ export type SoftprobeVercelAiSdkIntegrationOptions = {
   spanExporter?: SoftprobeClientOptions["spanExporter"];
   useSimpleProcessor?: SoftprobeClientOptions["useSimpleProcessor"];
   registerProvider?: SoftprobeClientOptions["registerProvider"];
+  redactKeys?: SoftprobeClientOptions["redactKeys"];
 };
 
 export type OpenTelemetrySpanType = string;
@@ -932,6 +937,37 @@ function safeSerialize(value: unknown): string | undefined {
   }
 }
 
+function trySetMutableAttribute(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  const desc = Object.getOwnPropertyDescriptor(target, key);
+  if (desc) {
+    if (desc.writable === false || (desc.get && !desc.set)) return;
+  } else if (!Object.isExtensible(target)) {
+    return;
+  }
+  try {
+    target[key] = value;
+  } catch {
+    // Ignore read-only/frozen attribute maps so span.end() never throws.
+  }
+}
+
+function redactMetadataValue(
+  attrKey: string,
+  value: unknown,
+  redactor: SpanAttributeRedactor,
+): string | undefined {
+  if (value == null) return undefined;
+  if (redactor.isSensitiveKey(attrKey)) {
+    return "[REDACTED]";
+  }
+  const redacted = redactor.redactValue(value as JsonValue);
+  return typeof redacted === "string" ? redacted : safeSerialize(redacted);
+}
+
 function normalizePrompt(value: unknown): SoftprobePrompt | undefined {
   if (!isPlainObject(value)) return undefined;
   if (typeof value.name !== "string" || typeof value.version !== "number") {
@@ -954,8 +990,14 @@ export function createSoftprobeObservationAttributes(params: {
   runtimeContext?: Record<string, unknown>;
   spanType: OpenTelemetrySpanType;
   operationId?: string;
+  redactKeys?: string[];
 }): Attributes {
   const { runtimeContext, spanType, operationId } = params;
+  const redactor = createSpanAttributeRedactor(
+    params.redactKeys !== undefined
+      ? [...params.redactKeys]
+      : defaultRedactKeys(),
+  );
   const observationType = observationTypeFor(String(spanType), operationId);
   const attributes: Attributes = {
     "sp.observation.type": observationType,
@@ -1018,10 +1060,10 @@ export function createSoftprobeObservationAttributes(params: {
     ) {
       continue;
     }
-    const serialized =
-      typeof value === "string" ? value : safeSerialize(value);
+    const attrKey = `sp.metadata.${key}`;
+    const serialized = redactMetadataValue(attrKey, value, redactor);
     if (serialized != null) {
-      attributes[`sp.metadata.${key}`] = serialized;
+      attributes[attrKey] = serialized;
     }
   }
 
@@ -1032,9 +1074,19 @@ type OtelSpanProcessor = NonNullable<
   SoftprobeClientOptions["spanProcessors"]
 >[number];
 
+export type SoftprobeVercelAiSpanProcessorOptions = {
+  redactKeys?: string[];
+};
+
+type ReadableAiSpanEventLike = {
+  readonly name?: string;
+  readonly attributes?: Record<string, unknown>;
+};
+
 type ReadableAiSpanLike = {
   readonly name?: string;
   readonly attributes?: Record<string, unknown>;
+  readonly events?: readonly ReadableAiSpanEventLike[];
   readonly instrumentationLibrary?: { readonly name?: string };
   readonly instrumentationScope?: { readonly name?: string };
 };
@@ -1105,6 +1157,16 @@ function inferVercelAiSpanType(
 }
 
 export class SoftprobeVercelAiSpanProcessor implements OtelSpanProcessor {
+  private readonly redactor: SpanAttributeRedactor;
+
+  constructor(options: SoftprobeVercelAiSpanProcessorOptions = {}) {
+    const redactKeys =
+      options.redactKeys !== undefined
+        ? [...options.redactKeys]
+        : defaultRedactKeys();
+    this.redactor = createSpanAttributeRedactor(redactKeys);
+  }
+
   onStart(
     span: Span & ReadableAiSpanLike,
     parentContext: Context = otelContext.active(),
@@ -1166,29 +1228,32 @@ export class SoftprobeVercelAiSpanProcessor implements OtelSpanProcessor {
       ) {
         continue;
       }
-      const serialized =
-        typeof value === "string" ? value : safeSerialize(value);
+      const metaAttrKey = `sp.metadata.${metaKey}`;
+      const serialized = redactMetadataValue(metaAttrKey, value, this.redactor);
       if (serialized != null) {
-        span.setAttribute(`sp.metadata.${metaKey}`, serialized);
+        span.setAttribute(metaAttrKey, serialized);
       }
     }
   }
 
   onEnd(span: ReadableAiSpanLike): void {
-    if (!isVercelAiSpan(span) || !isPlainObject(span.attributes)) return;
-    const attrs = span.attributes;
-    if (attrs["gen_ai.conversation.id"] === undefined) {
-      const { sessionId, userId } = extractRecordIdentity(attrs);
-      if (sessionId) {
-        attrs["session.id"] = sessionId;
-        attrs["sp.session.id"] = sessionId;
-        attrs["gen_ai.conversation.id"] = sessionId;
-      }
-      if (userId && attrs["user.id"] === undefined) {
-        attrs["user.id"] = userId;
-        attrs["sp.user.id"] = userId;
+    if (!isVercelAiSpan(span)) return;
+    if (isPlainObject(span.attributes)) {
+      const attrs = span.attributes;
+      if (attrs["gen_ai.conversation.id"] === undefined) {
+        const { sessionId, userId } = extractRecordIdentity(attrs);
+        if (sessionId) {
+          trySetMutableAttribute(attrs, "session.id", sessionId);
+          trySetMutableAttribute(attrs, "sp.session.id", sessionId);
+          trySetMutableAttribute(attrs, "gen_ai.conversation.id", sessionId);
+        }
+        if (userId && attrs["user.id"] === undefined) {
+          trySetMutableAttribute(attrs, "user.id", userId);
+          trySetMutableAttribute(attrs, "sp.user.id", userId);
+        }
       }
     }
+    this.redactor.redactSpan(span);
   }
 
   forceFlush(): Promise<void> {
@@ -1202,6 +1267,7 @@ export class SoftprobeVercelAiSpanProcessor implements OtelSpanProcessor {
 
 function resolveDefaultClient(
   options: SoftprobeVercelAiSdkIntegrationOptions,
+  redactKeys: string[] | undefined,
 ): SoftprobeClient | undefined {
   if (options.tracer) return undefined;
   try {
@@ -1230,7 +1296,12 @@ function resolveDefaultClient(
       ...(options.registerProvider !== undefined
         ? { registerProvider: options.registerProvider }
         : {}),
-      spanProcessors: [new SoftprobeVercelAiSpanProcessor()],
+      ...(redactKeys !== undefined ? { redactKeys: [...redactKeys] } : {}),
+      spanProcessors: [
+        new SoftprobeVercelAiSpanProcessor({
+          redactKeys: redactKeys !== undefined ? [...redactKeys] : undefined,
+        }),
+      ],
     });
   } catch {
     return undefined;
@@ -1305,7 +1376,9 @@ export class SoftprobeVercelAiSdkIntegration {
       excludedBaseUrl:
         options.otlp?.tracesEndpoint ?? options.otlp?.endpoint ?? options.baseUrl,
     });
-    this.client = resolveDefaultClient(options);
+    const redactKeys =
+      options.redactKeys !== undefined ? [...options.redactKeys] : undefined;
+    this.client = resolveDefaultClient(options, redactKeys);
     const tracer = options.tracer ?? this.client?.tracer;
     this.tracer = tracer;
 
@@ -1333,6 +1406,8 @@ export class SoftprobeVercelAiSdkIntegration {
               spanType,
               operationId,
               runtimeContext,
+              redactKeys:
+                redactKeys !== undefined ? [...redactKeys] : undefined,
             }),
         })
       : createPassThroughDelegate();
