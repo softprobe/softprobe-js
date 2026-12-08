@@ -52,7 +52,11 @@ import {
   resolveSoftprobeConfigFromEnv,
   validateOtlpProtocol,
 } from "./config.js";
-import { defaultRedactKeys } from "./redaction.js";
+import {
+  createSpanAttributeRedactor,
+  defaultRedactKeys,
+  type SpanAttributeRedactor,
+} from "./redaction.js";
 import { buildScoreRequest, HttpScoreTransport } from "./scores.js";
 import { RetryingSpanExporter } from "./retrying-exporter.js";
 import { toolSpanAttributes } from "./tools.js";
@@ -333,12 +337,45 @@ export class SoftprobeClient {
           ...(options.batchProcessor ?? {}),
         });
 
+    const redactKeys =
+      options.redactKeys !== undefined
+        ? [...options.redactKeys]
+        : defaultRedactKeys();
+    const spanRedactor = createSpanAttributeRedactor(redactKeys);
+    const extraProcessors = options.spanProcessors ?? [];
+    const makeRedactingProcessor = (
+      redactor: SpanAttributeRedactor,
+    ): SpanProcessor => ({
+      onStart() {},
+      onEnd(span) {
+        redactor.redactSpan({
+          attributes: span.attributes as Record<string, unknown> | undefined,
+          events: span.events as
+            | readonly { readonly attributes?: Record<string, unknown> }[]
+            | undefined,
+        });
+      },
+      forceFlush: () => Promise.resolve(),
+      shutdown: () => Promise.resolve(),
+    });
+
     this.provider = new NodeTracerProvider({
       resource: new Resource(resourceAttrs),
     });
     this.provider.addSpanProcessor(createSoftprobeSpanProcessor());
-    for (const extraProcessor of options.spanProcessors ?? []) {
+    if (!spanRedactor.isEmpty) {
+      // Run BEFORE user-supplied spanProcessors so custom exporters/inspectors
+      // receive already-redacted span attributes and events.
+      this.provider.addSpanProcessor(makeRedactingProcessor(spanRedactor));
+    }
+    for (const extraProcessor of extraProcessors) {
       this.provider.addSpanProcessor(extraProcessor);
+    }
+    if (!spanRedactor.isEmpty && extraProcessors.length > 0) {
+      // Run AFTER user-supplied spanProcessors (using the per-span cache so
+      // unchanged strings are skipped in O(1)) to catch any attributes added
+      // during custom processor `onEnd`.
+      this.provider.addSpanProcessor(makeRedactingProcessor(spanRedactor));
     }
     this.provider.addSpanProcessor(processor);
     // Default false: never hijack or race with a customer's global OTel SDK.
@@ -384,7 +421,7 @@ export class SoftprobeClient {
     const rawTracer = rawGetTracer("@softprobe/tracing", "0.1.0");
     this.runtime = {
       tracer: createSoftprobeTracer(rawTracer, this.registeredProvider),
-      redactKeys: options.redactKeys ?? defaultRedactKeys(),
+      redactKeys,
       sessionId: options.sessionId,
       userId: options.userId,
       release: options.release,

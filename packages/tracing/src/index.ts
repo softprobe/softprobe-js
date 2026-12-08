@@ -23,7 +23,16 @@ export {
   pickContractFields,
 } from "./normalize.js";
 export { buildScoreRequest } from "./scores.js";
-export { redactValue, defaultRedactKeys, serializeCaptured } from "./redaction.js";
+export {
+  MAX_JSON_STRING_LENGTH,
+  createSpanAttributeRedactor,
+  redactValue,
+  redactSpanAttributes,
+  defaultRedactKeys,
+  serializeCaptured,
+  type SpanAttributeRedactor,
+  type SpanLikeForRedaction,
+} from "./redaction.js";
 export {
   observeOpenAI,
   GEMINI_OPENAI_BASE_URL,

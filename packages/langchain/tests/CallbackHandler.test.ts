@@ -1,5 +1,5 @@
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
-import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { describe, expect, it } from "vitest";
 import { SoftprobeClient, normalizeReadableSpans } from "@softprobe/tracing";
@@ -171,6 +171,127 @@ describe("Softprobe LangChain CallbackHandler", () => {
     const attrs = spans[0].attributes;
     expect(attrs["gen_ai.tool.name"]).toBe("calculator");
     expect(attrs["gen_ai.tool.call.id"]).toBeUndefined();
+    await client.shutdown();
+  });
+
+  it("redacts sensitive keys inside JSON-serialized string tool inputs, tool outputs, and nested payloads", async () => {
+    const { client, exporter } = makeClient();
+    const handler = new CallbackHandler({ softprobeClient: client });
+
+    await handler.handleChainStart(
+      { id: ["AgentExecutor"], lc: 1, type: "not_implemented", name: "AgentExecutor" },
+      {
+        input: '{"password":"chain-pw","query":"status"}',
+        secret: "dict-secret",
+      },
+      "chain-redact",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "AgentExecutor",
+    );
+
+    await handler.handleToolStart(
+      { id: ["lookup_lc"], lc: 1, type: "not_implemented", name: "lookup_lc" },
+      '{"api_key":"sk-lc-js-secret","orderId":"ord-1"}',
+      "tool-json-str",
+      "chain-redact",
+      undefined,
+      { tool_call_id: "call_lc_1" },
+      "lookup_lc",
+    );
+    await handler.handleToolEnd(
+      '{"token":"tok-lc-out-secret","status":"ok"}',
+      "tool-json-str",
+    );
+
+    await handler.handleToolStart(
+      { id: ["lookup_msg"], lc: 1, type: "not_implemented", name: "lookup_msg" },
+      '{"nested":"{\\"password\\":\\"nested-pw\\",\\"keep\\":\\"yes\\"}"}',
+      "tool-msg",
+      "chain-redact",
+      undefined,
+      { tool_call_id: "call_lc_2" },
+      "lookup_msg",
+    );
+    await handler.handleToolEnd(
+      new ToolMessage({
+        content: '{"secret":"tm-out-secret","order":"ord-2"}',
+        tool_call_id: "call_lc_2",
+        name: "lookup_msg",
+      }),
+      "tool-msg",
+    );
+
+    // Malformed JSON and plain non-JSON tool inputs must pass through safely without throwing.
+    await handler.handleToolStart(
+      { id: ["malformed_tool"], lc: 1, type: "not_implemented", name: "malformed_tool" },
+      '{"api_key":"unterminated',
+      "tool-malformed",
+      "chain-redact",
+      undefined,
+      undefined,
+      "malformed_tool",
+    );
+    await handler.handleToolEnd("plain text output", "tool-malformed");
+
+    await handler.handleChainEnd(
+      { output: '{"authorization":"Bearer chain-out-secret","done":true}' },
+      "chain-redact",
+    );
+    await client.forceFlush();
+
+    const spans = normalizeReadableSpans(exporter.getFinishedSpans());
+    const byName = Object.fromEntries(spans.map((s) => [s.name, s]));
+    const fullSerialized = JSON.stringify(spans);
+
+    expect(fullSerialized).not.toContain("sk-lc-js-secret");
+    expect(fullSerialized).not.toContain("tok-lc-out-secret");
+    expect(fullSerialized).not.toContain("tm-out-secret");
+    expect(fullSerialized).not.toContain("chain-pw");
+    expect(fullSerialized).not.toContain("dict-secret");
+    expect(fullSerialized).not.toContain("nested-pw");
+    expect(fullSerialized).not.toContain("Bearer chain-out-secret");
+
+    expect(
+      JSON.parse(JSON.parse(byName.lookup_lc.attributes["sp.input"] as string)),
+    ).toEqual({
+      api_key: "[REDACTED]",
+      orderId: "ord-1",
+    });
+    expect(
+      JSON.parse(JSON.parse(byName.lookup_lc.attributes["sp.output"] as string)),
+    ).toEqual({
+      token: "[REDACTED]",
+      status: "ok",
+    });
+
+    const toolMsgEvent = byName.lookup_lc.events.find(
+      (e) => e.name === "gen_ai.tool.message",
+    );
+    expect(toolMsgEvent).toBeDefined();
+    const parsedEvent = JSON.parse(toolMsgEvent!.attributes.content as string);
+    expect(JSON.parse(parsedEvent.content)).toEqual({
+      token: "[REDACTED]",
+      status: "ok",
+    });
+
+    const nestedInput = JSON.parse(
+      JSON.parse(byName.lookup_msg.attributes["sp.input"] as string),
+    );
+    expect(JSON.parse(nestedInput.nested)).toEqual({
+      password: "[REDACTED]",
+      keep: "yes",
+    });
+
+    expect(
+      JSON.parse(byName.malformed_tool.attributes["sp.input"] as string),
+    ).toBe('{"api_key":"unterminated');
+    expect(
+      JSON.parse(byName.malformed_tool.attributes["sp.output"] as string),
+    ).toBe("plain text output");
+
     await client.shutdown();
   });
 });
