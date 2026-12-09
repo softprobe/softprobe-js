@@ -13,6 +13,9 @@
     "./core": {
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js"
+    },
+    "./register": {
+      "import": "./dist/register.js"
     }
   },
   "files": [
@@ -44,6 +47,7 @@
   "devDependencies": {
     "@earendil-works/pi-agent-core": "0.80.10",
     "@earendil-works/pi-coding-agent": "1.8.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.84.1",
     "@types/node": "^22.13.10",
     "typescript": "^5.8.2",
     "vitest": "^3.0.8"
