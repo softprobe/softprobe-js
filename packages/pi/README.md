@@ -13,3 +13,25 @@ The extension records a response ID and response model when Pi supplies them. A 
 For an application using `@earendil-works/pi-agent-core` 0.80.10 directly, install `@softprobe/pi` and `@softprobe/tracing`, then import `attachPiAgent` from `@softprobe/pi/core`. Attach it to an idle `Agent` with a `SoftprobeClient` and the application's stable conversation ID before prompting. Detach after the agent is idle, then shut down the client when the application no longer needs it. The core adapter records model context, responses, and tool calls; it does not require the Pi coding-agent extension.
 
 Generation duration ends when the model response completes; tool execution is measured separately. Token and cost values come from Pi, and costs depend on the configured model rates.
+
+## Zero-code Pi agent core tracing
+
+For an unbundled Node.js application using Pi agent core 0.80.10, make `@softprobe/pi` and `@opentelemetry/auto-instrumentations-node` available to the Node.js process. Configure the OpenTelemetry exporter and load both registrations before your application:
+
+```sh
+export INGESTION_KEY="<Ingestion Key>"
+export OTEL_SERVICE_NAME="my-agent"
+export OTEL_RESOURCE_ATTRIBUTES="agent.name=my-agent"
+export OTEL_TRACES_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://explorer.softprobe.ai/api/thelake/v1/traces"
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20${INGESTION_KEY}"
+export NODE_OPTIONS="--import @opentelemetry/auto-instrumentations-node/register --import @softprobe/pi/register"
+node app.js
+```
+
+For `AgentHarness`, the adapter groups turns using the ID in Pi's `Session` metadata. Pi generates session IDs by default. Application-supplied IDs must be unique within the Blackbox workspace.
+
+For a lower-level `Agent`, the adapter automatically groups turns using `agent.sessionId`. Pi passes this optional ID to the model provider and does not guarantee that it identifies a chat. To group chats correctly, the application must use the same nonempty ID for every turn in a chat and a different ID for each chat within the Blackbox workspace. Reusing an ID for separate chats combines their traces. If the ID is missing or invalid, the adapter skips tracing and reports the invalid ID.
+
+The OpenTelemetry SDK owns exporting and shutdown. This entry point does not instrument bundled copies of Pi or direct calls to the low-level `agentLoop` functions.

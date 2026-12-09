@@ -1,4 +1,5 @@
 export { SoftprobeClient, type SoftprobeClientOptions } from "./client.js";
+export { createOpenTelemetryTraceClient } from "./otel-client.js";
 export { RetryingSpanExporter } from "./retrying-exporter.js";
 export type { RetryingSpanExporterOptions } from "./retrying-exporter.js";
 export {
