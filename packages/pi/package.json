@@ -1,6 +1,6 @@
 {
   "name": "@softprobe/pi",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "Pi coding agent session tracing for Softprobe Blackbox",
   "type": "module",
   "main": "./dist/index.js",
@@ -38,8 +38,8 @@
     "@softprobe/tracing": "*"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.8.0",
-    "@earendil-works/pi-agent-core": "0.80.10 || ^1.8.0"
+    "@earendil-works/pi-agent-core": "0.80.10 || ^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "0.80.10",
