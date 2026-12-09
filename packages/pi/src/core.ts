@@ -63,6 +63,7 @@ export function attachPiAgent(agent: Agent, options: { client: SoftprobeClient; 
               cost: { input: message.usage.cost.input, output: message.usage.cost.output, total: message.usage.cost.total },
               finishReasons: [message.stopReason], ...(error ? { statusMessage: error } : {}) });
             recordToolCalls(generation, message.content.filter(part => part.type === "toolCall"));
+            generation.end();
           }
         }
         break;

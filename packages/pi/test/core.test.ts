@@ -13,7 +13,7 @@ describe("Pi agent core 0.80.10", () => {
     const agent = new Agent({
       initialState: {
         model: { id: "fixture", name: "Fixture", api: "openai-completions", provider: "fixture", baseUrl: "http://localhost", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10000, maxTokens: 1000 }, systemPrompt: "system fixture",
-        tools: [{ name: "echo", label: "Echo", description: "Echo input", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, execute: async (_id, args) => ({ content: [{ type: "text", text: args.text }], details: {} }) }],
+        tools: [{ name: "echo", label: "Echo", description: "Echo input", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, execute: async (_id, args) => { await new Promise(resolve => setTimeout(resolve, 30)); return { content: [{ type: "text", text: `result: ${args.text}` }], details: {} }; } }, { name: "fail", label: "Fail", description: "Fail safely", parameters: { type: "object", properties: {} }, execute: async () => { throw new Error("fixture tool failure"); } }],
       },
       transformContext: async messages => [...messages, { role: "user", content: "transformed context", timestamp: Date.now() }],
       streamFn: (model) => {
@@ -21,8 +21,8 @@ describe("Pi agent core 0.80.10", () => {
         const tool = calls++ === 0;
         const message = { role: "assistant" as const, api: model.api, provider: model.provider, model: model.id,
           responseModel: "response-model", responseId: "response-id",
-          content: tool ? [{ type: "toolCall" as const, id: "call-1", name: "echo", arguments: { text: "tool result" } }] : [{ type: "text" as const, text: "final answer" }],
-          usage: { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 5, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          content: tool ? [{ type: "thinking" as const, thinking: "fixture reasoning" }, { type: "toolCall" as const, id: "call-1", name: "echo", arguments: { text: "tool argument" } }, { type: "toolCall" as const, id: "call-2", name: "fail", arguments: {} }] : [{ type: "text" as const, text: "final answer" }],
+          usage: { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 5, cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 } },
           stopReason: tool ? "toolUse" as const : "stop" as const, timestamp: Date.now() };
         queueMicrotask(() => { stream.push({ type: "start", partial: message }); stream.push({ type: "done", reason: message.stopReason, message }); stream.end(); });
         return stream;
@@ -41,11 +41,59 @@ describe("Pi agent core 0.80.10", () => {
     expect(JSON.stringify(root.attributes)).toContain("final answer");
     expect(generations).toHaveLength(2);
     expect(generations.every(span => span.parentSpanId === root.spanContext().spanId)).toBe(true);
-    expect(JSON.stringify(generations[0].events)).toContain("transformed context");
+    const promptEvent = generations[0].events.find(event => event.name === "gen_ai.content.prompt");
+    const completionEvent = generations[0].events.find(event => event.name === "gen_ai.content.completion");
+    expect(JSON.stringify(promptEvent)).toContain("transformed context");
+    expect(JSON.stringify(promptEvent)).toContain("system fixture");
+    expect(JSON.stringify(completionEvent)).toContain("fixture reasoning");
+    expect(JSON.stringify(completionEvent)).toContain("tool argument");
+    expect(JSON.stringify(generations[0].attributes["sp.input"])).toContain("system fixture");
+    expect(JSON.stringify(generations[0].attributes["sp.output"])).toContain("fixture reasoning");
     expect(generations[0].attributes["gen_ai.response.id"]).toBe("response-id");
     expect(generations[0].attributes["gen_ai.response.model"]).toBe("response-model");
     expect(tool.parentSpanId).toBe(generations[0].spanContext().spanId);
-    expect(JSON.stringify(tool.attributes)).toContain("tool result");
+    expect(JSON.parse(String(tool.attributes["sp.input"]))).toEqual({ text: "tool argument" });
+    expect(JSON.stringify(tool.attributes["sp.output"])).toContain("result: tool argument");
+    expect(tool.attributes["gen_ai.tool.name"]).toBe("echo");
+    expect(tool.attributes["sp.tool.status"]).toBe("ok");
+    expect(tool.attributes["sp.tool.kind"]).toBe("function");
+    expect(JSON.stringify(tool.events)).toContain("result: tool argument");
+    const attributes = generations[0].attributes;
+    expect(attributes["gen_ai.operation.name"]).toBe("chat");
+    expect(attributes["gen_ai.request.model"]).toBe("fixture");
+    expect(attributes["gen_ai.provider.name"]).toBe("fixture");
+    expect(attributes["gen_ai.usage.input_tokens"]).toBe(3);
+    expect(attributes["gen_ai.usage.output_tokens"]).toBe(2);
+    expect(attributes["gen_ai.usage.total_tokens"]).toBe(5);
+    expect(attributes["sp.cost.input"]).toBe(0.01);
+    expect(attributes["sp.cost.output"]).toBe(0.02);
+    expect(attributes["sp.cost.total"]).toBe(0.03);
+    expect(attributes["gen_ai.response.finish_reasons"]).toEqual(["toolUse"]);
+    expect(attributes["sp.tool.available_names"]).toEqual(["echo", "fail"]);
+    expect(attributes["sp.tool.available_count"]).toBe(2);
+    expect(attributes["sp.tool.call_names"]).toEqual(["echo", "fail"]);
+    expect(attributes["sp.tool.call_ids"]).toEqual(["call-1", "call-2"]);
+    expect(attributes["sp.tool.call_count"]).toBe(2);
+    const failedTool = spans.find(span => span.attributes["gen_ai.tool.call.id"] === "call-2")!;
+    expect(failedTool.parentSpanId).toBe(generations[0].spanContext().spanId);
+    expect(failedTool.attributes["sp.tool.status"]).toBe("error");
+    expect(failedTool.status.code).toBe(2);
+    expect(JSON.stringify(failedTool.attributes["sp.output"])).toContain("fixture tool failure");
+    expect(JSON.stringify(generations[0].events)).toContain("fixture reasoning");
+    expect(JSON.stringify(generations[0].events)).toContain("tool argument");
+    expect(JSON.stringify(generations[1].events)).toContain("final answer");
+    expect(generations[0].status.code).toBe(1);
+    expect(root.status.code).toBe(1);
+    expect(tool.duration[0] * 1e3 + tool.duration[1] / 1e6).toBeGreaterThanOrEqual(25);
+    const toNs = (time: [number, number]) => BigInt(time[0]) * 1_000_000_000n + BigInt(time[1]);
+    expect(toNs(generations[0].endTime)).toBeLessThanOrEqual(toNs(tool.startTime));
+    expect(toNs(root.endTime)).toBeGreaterThanOrEqual(toNs(tool.endTime));
+    expect(spans.every(span => toNs(span.endTime) >= toNs(span.startTime))).toBe(true);
+    expect(root.attributes["sp.observation.type"]).toBe("agent");
+    expect(generations.every(span => span.attributes["sp.observation.type"] === "generation")).toBe(true);
+    expect(tool.attributes["sp.observation.type"]).toBe("tool");
+    expect(spans.every(span => span.spanContext().traceId === root.spanContext().traceId)).toBe(true);
+    expect(spans.every(span => span.attributes["gen_ai.conversation.id"] === "session-1")).toBe(true);
     tracing.detach();
     expect(agent.streamFn).toBe(original);
     await client.shutdown();
