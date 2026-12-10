@@ -43,6 +43,7 @@ With only `ingestionKey`, `RecordSdk.init()` enables these defaults:
 - Traces same-origin `fetch` and `XMLHttpRequest` calls (`window.location.origin`) and injects W3C `traceparent` and `tracestate` headers.
 - Captures same-origin JSON request and response bodies up to 64 KiB and replaces `cardNumber`, `cvv`, `cvc`, `password`, and `secret` with `[REDACTED]`.
 - Masks all browser input elements (`maskAllInputs: true`).
+- For an in-page conversation switch, await `sdk.setSessionId(nextId)` before sending the next conversation request. An active recording takes a full snapshot under the new ID so its replay can start there.
 - Adopts application session IDs automatically from `sessionStorage`, `/sessions/:id` request paths, or `/sessions` JSON responses when `sessionId` is omitted.
 
 Replace `<Ingestion Key>` with the workspace's ingest-only key (`spk_...`). Browser code cannot read server environment variables; pass `otlp` and `resourceAttributes` directly to `RecordSdk.init` or provide JSON in `data-softprobe-options`. The key is visible in browser code, so never use a user password, cookie, or account token.

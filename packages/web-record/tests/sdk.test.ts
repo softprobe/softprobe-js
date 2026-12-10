@@ -103,7 +103,7 @@ vi.mock("../src/browser-runtime.js", () => ({
 }));
 
 const { rrwebRecordMock } = vi.hoisted(() => ({
-  rrwebRecordMock: vi.fn(() => () => undefined),
+  rrwebRecordMock: Object.assign(vi.fn(() => () => undefined), { takeFullSnapshot: vi.fn() }),
 }));
 
 vi.mock("@rrweb/packer", () => ({
@@ -442,6 +442,21 @@ describe("RecordSdk", () => {
     const starts = testState.runtime.tracer.startSpan.mock.calls.length;
     await expect(sdk.flush()).resolves.toBe(false);
     expect(testState.runtime.tracer.startSpan).toHaveBeenCalledTimes(starts);
+  });
+
+  it("starts the new replay with a full snapshot when an active recording changes session", async () => {
+    const sdk = RecordSdk.init({ ingestionKey: "agent-key", sessionId: "first" });
+    const snapshots: string[] = [];
+    rrwebRecordMock.takeFullSnapshot.mockImplementation(() => { snapshots.push(sdk.sessionId); });
+    try {
+      await sdk.setSessionId("second");
+      await sdk.setSessionId("second");
+      sdk.stop();
+      await sdk.setSessionId("third");
+      expect(snapshots).toEqual(["second"]);
+    } finally {
+      rrwebRecordMock.takeFullSnapshot.mockReset();
+    }
   });
 
   it("drains active spans before changing the session id", async () => {
