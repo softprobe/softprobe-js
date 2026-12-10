@@ -394,21 +394,16 @@ export class RecordSdk implements WebRecordController {
 
   private async switchSessionId(next: string): Promise<void> {
     await this.drainFlush();
-    this._sessionId = next;
-    this.browserRuntime?.setSessionId(next);
-    this.semanticRecorder?.syncSessionId();
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem(this.sessionIdStorageKey, next);
-      }
-    } catch {
-      // Storage can be unavailable in restricted browser contexts.
-    }
+    this.activateSessionId(next);
   }
 
   private adoptDiscoveredSessionId(candidate: string): void {
     const next = asNonEmptyString(candidate);
-    if (!next || !/^[!-~]{1,128}$/.test(next) || next === this._sessionId) return;
+    if (next && VALID_SESSION_ID.test(next)) this.activateSessionId(next);
+  }
+
+  private activateSessionId(next: string): void {
+    if (next === this._sessionId) return;
     this._sessionId = next;
     this.browserRuntime?.setSessionId(next);
     this.semanticRecorder?.syncSessionId();
