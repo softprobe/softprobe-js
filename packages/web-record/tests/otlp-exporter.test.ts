@@ -42,6 +42,20 @@ afterEach(() => {
 });
 
 describe("BrowserOtlpProtoSpanExporter unload path", () => {
+  it.each([
+    [undefined, null],
+    ["spk_browser_test", "Bearer spk_browser_test"],
+  ])("sends the expected Authorization header for proxy and direct export", async (ingestionKey, authorization) => {
+    const fetchApi = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchApi);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: sameOriginCollector(), ingestionKey });
+
+    const result = await new Promise((resolve) => exporter.export([makeSpan("POST")], resolve));
+    expect(result).toMatchObject({ code: ExportResultCode.SUCCESS });
+    expect(fetchApi).toHaveBeenCalledOnce();
+    expect(new Headers(fetchApi.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(authorization);
+  });
+
   it("sends small trace spans with keepalive=true while spilling oversized recording spans", async () => {
     const fetchCalls: Array<{ keepalive: boolean | undefined; byteLength: number }> = [];
     vi.stubGlobal(

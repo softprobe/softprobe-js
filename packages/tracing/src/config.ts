@@ -207,6 +207,7 @@ export function resolveSoftprobeConfigFromEnv(
 /** Parse and validate a direct Softprobe config object (JSON, host plugin config, etc.). */
 export function resolveSoftprobeConfigFromObject(
   raw: unknown,
+  { allowMissingIngestionKey = false }: { allowMissingIngestionKey?: boolean } = {},
 ): ResolvedSoftprobeConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new MissingSoftprobeCredentialsError("Invalid Softprobe config object");
@@ -217,7 +218,7 @@ export function resolveSoftprobeConfigFromObject(
   const baseUrl = rawBaseUrl === undefined
     ? DEFAULT_THELAKE_BASE_URL
     : asNonEmptyString(rawBaseUrl);
-  if (!ingestionKey) {
+  if (!ingestionKey && !allowMissingIngestionKey) {
     throw new MissingSoftprobeCredentialsError(
       "ingestionKey is required",
     );
@@ -263,7 +264,7 @@ export function resolveSoftprobeConfigFromObject(
     asNonEmptyString(obj.environment);
 
   return {
-    ingestionKey,
+    ingestionKey: ingestionKey ?? "",
     baseUrl,
     otlpEndpoint,
     otlp: {

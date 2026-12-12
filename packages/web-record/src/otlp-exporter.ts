@@ -310,7 +310,7 @@ function createRequestHeaders(
 ): Headers {
   const headers = new Headers(additionalHeaders);
   headers.set("Content-Type", "application/x-protobuf");
-  headers.set("Authorization", `Bearer ${ingestionKey}`);
+  if (ingestionKey) headers.set("Authorization", `Bearer ${ingestionKey}`);
   return headers;
 }
 

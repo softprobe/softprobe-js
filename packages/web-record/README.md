@@ -49,6 +49,18 @@ With only `ingestionKey`, `RecordSdk.init()` enables these defaults:
 
 Replace `<Ingestion Key>` with the workspace's ingest-only key (`spk_...`). Browser code cannot read server environment variables; pass `otlp` and `resourceAttributes` directly to `RecordSdk.init` or provide JSON in `data-softprobe-options`. The key is visible in browser code, so never use a user password, cookie, or account token.
 
+## Send capture through a same-origin gateway
+
+When your site has a same-origin OTLP proxy, configure the browser with its traces endpoint. The proxy forwards OTLP to Blackbox with the workspace ingestion key held on the server.
+
+```ts
+RecordSdk.init({
+  otlp: { tracesEndpoint: "/telemetry/v1/traces" },
+});
+```
+
+Direct export to a different origin uses a workspace ingestion key.
+
 ## Optional route filtering and custom redaction
 
 Pass `httpBodyCapture: { routes: [...] }` when you want to restrict JSON body capture to specific routes or redact custom JSONPath fields. Pass `httpBodyCapture: false` to disable HTTP body capture.
