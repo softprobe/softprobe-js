@@ -375,6 +375,11 @@ export function createHooksFromTracer(tracer: SoftprobeSessionTracer): Hooks {
         });
       }),
 
+    "experimental.chat.messages.transform": (_input, output) =>
+      safeRun("experimental.chat.messages.transform", () => {
+        tracer.rememberGenerationInput(output.messages);
+      }),
+
     "tool.execute.before": (input, output) =>
       safeRun("tool.execute.before", () => {
         tracer.traceToolStart({

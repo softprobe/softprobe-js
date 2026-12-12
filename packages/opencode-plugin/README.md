@@ -3,8 +3,10 @@
 OpenCode plugin that maps coding-agent sessions to Softprobe OTLP observations
 (`agent` → `generation` → `tool`) using [`@softprobe/tracing`](../tracing).
 
-Full message and tool payloads are always captured so sessions can be evaluated
-and used to improve agents.
+The plugin captures the textual conversation supplied by OpenCode, model
+completions, and tool arguments and results. It records the host transcript
+exposed by the message hook. Providers can add their own system text or rewrite
+requests before sending them.
 
 ## Install
 
@@ -80,7 +82,7 @@ credentials when `SPCODE_MODE` is on (see softprobe-code
 ## What is traced
 
 - User turns (`opencode.turn` / `agent`) with prompt text
-- Model generations with completions, usage, and cost
+- Model generations with conversation input, text or tool-call completions, usage, and cost
 - Tool executions with arguments and results (`gen_ai.tool.*` / `sp.tool.*`)
 - Retries, reasoning, compaction events
 - Failed steps and session errors / aborts
