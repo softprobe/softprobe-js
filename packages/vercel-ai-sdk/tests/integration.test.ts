@@ -720,6 +720,63 @@ describe("createSoftprobeObservationAttributes", () => {
     }
   });
 
+  it("stores only visible reasoning under its own generation in the same session", async () => {
+    const exporter = new InMemorySpanExporter();
+    const telemetry = initVercelAiTelemetry({
+      ingestionKey: "spk_test_reasoning",
+      spanExporter: exporter,
+      useSimpleProcessor: true,
+      registerProvider: false,
+    });
+    const tracer = telemetry.tracer!;
+
+    try {
+      const session = { "session.id": "ses_reasoning" };
+      const output = JSON.stringify([{ role: "assistant", parts: [
+        { type: "text", content: "Found a flight" },
+        { type: "reasoning", content: '{"password":"remove-me","safe":"Compare offers"}' },
+        { type: "reasoning", content: "Use the approved route" },
+        { type: "reasoning", content: " " },
+        { type: "reasoning", encrypted: "opaque" },
+      ] }]);
+      const attributes = {
+        ...session,
+        "gen_ai.operation.name": "chat",
+        "gen_ai.output.messages": output,
+        "ai.response.reasoning": "compatibility output already in messages",
+      };
+      const model = tracer.startSpan("chat airline", { attributes });
+      model.end();
+      model.end();
+
+      const legacy = tracer.startSpan("ai.generateText.doGenerate", {
+        attributes: { ...session, "ai.response.reasoning": "Legacy reasoning" },
+      });
+      legacy.end();
+      tracer.startSpan("chat absent", { attributes: { ...session, "gen_ai.operation.name": "chat" } }).end();
+      tracer.startSpan("ai.generateText", {
+        attributes: { ...attributes, "gen_ai.operation.name": "invoke_agent" },
+      }).end();
+
+      await telemetry.forceFlush();
+      const stored = exporter.getFinishedSpans();
+      const reasoning = stored.filter((span) => span.name === "vercel-ai.generation.reasoning");
+      expect(reasoning).toHaveLength(3);
+      const modern = reasoning.filter((span) => span.parentSpanId === model.spanContext().spanId);
+      expect(modern.map((span) => JSON.parse(span.attributes["sp.output"] as string).text)).toEqual([
+        '{"password":"[REDACTED]","safe":"Compare offers"}',
+        "Use the approved route",
+      ]);
+      expect(modern.every((span) => span.spanContext().traceId === model.spanContext().traceId)).toBe(true);
+      expect(reasoning.every((span) => span.attributes["session.id"] === "ses_reasoning")).toBe(true);
+      expect(reasoning.find((span) => span.parentSpanId === legacy.spanContext().spanId)?.attributes["sp.output"])
+        .toBe('{"text":"Legacy reasoning"}');
+      expect(stored.find((span) => span.name === "chat airline")?.attributes["gen_ai.output.messages"]).toContain("Found a flight");
+    } finally {
+      await telemetry.shutdown();
+    }
+  });
+
   it("redacts Vercel AI span attributes and events when SoftprobeVercelAiSpanProcessor is used standalone and handles frozen attributes safely", () => {
     const processor = new SoftprobeVercelAiSpanProcessor();
     const fakeSpan = {
