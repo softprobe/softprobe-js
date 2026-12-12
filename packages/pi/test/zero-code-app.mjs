@@ -26,8 +26,10 @@ function createAgent(sessionId) {
     const endpoint = process.argv[2];
     if (endpoint) {
       const { withPiToolContext } = await import('@softprobe/pi/core');
-      const response = await withPiToolContext(agent, toolCallId, () =>
-        fetch(endpoint, { method: 'POST' }),
+      const { context, propagation } = await import('@opentelemetry/api');
+      const baggage = propagation.createBaggage({ tenant: { value: 'travel' } });
+      const response = await context.with(propagation.setBaggage(context.active(), baggage), () =>
+        withPiToolContext(agent, toolCallId, () => fetch(endpoint, { method: 'POST' })),
       );
       if (!response.ok) throw new Error('Tool fixture request failed');
       await response.text();

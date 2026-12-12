@@ -13,7 +13,11 @@ describe("Pi agent core 0.80.10", () => {
     const headersByCallId = new Map<string, Record<string, string>>();
     function recordOutboundHeaders(toolCallId: string) {
       withPiToolContext(agent, toolCallId, injectHeaders => {
-        headersByCallId.set(toolCallId, injectHeaders({ "content-type": "application/json" }));
+        headersByCallId.set(toolCallId, injectHeaders({
+          "content-type": "application/json",
+          tracestate: "vendor=retained",
+          baggage: "tenant=travel",
+        }));
       });
     }
     const agent = new Agent({
@@ -90,12 +94,13 @@ describe("Pi agent core 0.80.10", () => {
     expect(failedTool.parentSpanId).toBe(generations[0].spanContext().spanId);
     for (const [id, exportedTool] of [["call-1", tool], ["call-2", failedTool]] as const) {
       const { traceId, spanId } = exportedTool.spanContext();
-      expect(headersByCallId.get(id)).toEqual({
+      const headers = headersByCallId.get(id);
+      expect(headers).toMatchObject({
         "content-type": "application/json",
         traceparent: `00-${traceId}-${spanId}-01`,
-        tracestate: `sp=tid:${traceId};sid:${spanId}`,
-        baggage: "sp.session.id=session-1",
+        tracestate: `sp=tid:${traceId};sid:${spanId},vendor=retained`,
       });
+      expect(headers?.baggage?.split(",").sort()).toEqual(["sp.session.id=session-1", "tenant=travel"]);
       expect(spans.filter(span => span.attributes["gen_ai.tool.call.id"] === id)).toHaveLength(1);
       expect(withPiToolContext(agent, id, injectHeaders => injectHeaders({ "content-type": "application/json" })))
         .toEqual({ "content-type": "application/json" });

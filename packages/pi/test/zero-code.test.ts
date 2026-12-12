@@ -116,7 +116,7 @@ it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and
       expect(toolFields['sp.tool.status']).toBe('ok');
       expect(toolRequests).toContainEqual({
         tracestate: `sp=tid:${tool!.traceId};sid:${tool!.spanId}`,
-        baggage: `sp.session.id=${session}`,
+        baggage: `tenant=travel,sp.session.id=${session}`,
       });
       const requestSpans = spans.filter(span => span.name === 'POST' && span.parentSpanId === tool!.spanId);
       expect(requestSpans).toHaveLength(1);

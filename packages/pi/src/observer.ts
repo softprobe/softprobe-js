@@ -1,7 +1,7 @@
 import type { AgentEvent, StreamFn } from "@earendil-works/pi-agent-core";
-import { context, trace } from "@opentelemetry/api";
+import { context, createTraceState, trace } from "@opentelemetry/api";
 import {
-  extractTraceContext, injectTraceHeaders, recordToolCalls, recordToolDefinitions,
+  injectTraceHeaders, recordToolCalls, recordToolDefinitions,
   setSessionBaggage, toolResultEventPayload,
   type Generation, type JsonValue, type Observation, type SoftprobeClient,
 } from "@softprobe/tracing";
@@ -108,11 +108,14 @@ export function createPiObserver(options: { client: PiTraceClient; sessionId: st
   }
 
   function withToolContext<T>(toolCallId: string, send: PiToolRequest<T>): T {
-    const span = tools.get(toolCallId)?.otelSpan;
-    if (!span || !trace.isSpanContextValid(span.spanContext())) return send(headers => ({ ...headers }));
-    const toolContext = setSessionBaggage(trace.setSpan(context.active(), span), options.sessionId);
+    const spanContext = tools.get(toolCallId)?.otelSpan.spanContext();
+    if (!spanContext || !trace.isSpanContextValid(spanContext)) return send(headers => ({ ...headers }));
+    const toolContext = setSessionBaggage(trace.setSpanContext(context.active(), spanContext), options.sessionId);
     const injectHeaders = (headers?: Headers) => injectTraceHeaders(headers, toolContext);
-    const requestContext = extractTraceContext(injectHeaders(), toolContext);
+    const requestContext = trace.setSpanContext(toolContext, {
+      ...spanContext,
+      traceState: createTraceState(injectHeaders().tracestate),
+    });
     return context.with(requestContext, send, undefined, injectHeaders);
   }
 
