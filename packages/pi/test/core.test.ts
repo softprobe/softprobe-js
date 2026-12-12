@@ -49,6 +49,12 @@ describe("Pi agent core 0.80.10", () => {
     expect(JSON.stringify(completionEvent)).toContain("tool argument");
     expect(JSON.stringify(generations[0].attributes["sp.input"])).toContain("system fixture");
     expect(JSON.stringify(generations[0].attributes["sp.output"])).toContain("fixture reasoning");
+    const reasoning = spans.filter(span => span.name === "pi.generation.reasoning");
+    expect(reasoning).toHaveLength(1);
+    expect(reasoning[0].attributes["sp.output"]).toContain("fixture reasoning");
+    expect(reasoning[0].attributes["sp.session.id"]).toBe("session-1");
+    expect(reasoning[0].parentSpanId).toBe(generations[0].spanContext().spanId);
+
     expect(generations[0].attributes["gen_ai.response.id"]).toBe("response-id");
     expect(generations[0].attributes["gen_ai.response.model"]).toBe("response-model");
     expect(tool.parentSpanId).toBe(generations[0].spanContext().spanId);
