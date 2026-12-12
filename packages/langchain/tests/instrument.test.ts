@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { CallbackManager } from "@langchain/core/callbacks/manager";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { afterEach, describe, expect, it } from "vitest";
@@ -39,6 +40,26 @@ describe("instrument()", () => {
     );
     expect(handler.name).toBe("SoftprobeCallbackHandler");
     await client.shutdown();
+  });
+
+  it("keeps the startup handler available to an independent request", async () => {
+    const request = new AsyncResource("request-created-before-instrumentation");
+    const { client } = makeClient();
+    const handler = instrument({ softprobeClient: client });
+    const applicationCallbacks = CallbackManager.fromHandlers({});
+    try {
+      const manager = request.runInAsyncScope(() => CallbackManager.configure(applicationCallbacks));
+      expect(manager?.handlers).toEqual([...applicationCallbacks.handlers, handler]);
+      const inherited = request.runInAsyncScope(() => CallbackManager.configure(manager));
+      expect(inherited?.handlers.filter((callback) => callback === handler)).toHaveLength(1);
+
+      uninstrument();
+      const afterDisable = request.runInAsyncScope(() => CallbackManager.configure(applicationCallbacks));
+      expect(afterDisable?.handlers).toEqual(applicationCallbacks.handlers);
+    } finally {
+      request.emitDestroy();
+      await client.shutdown();
+    }
   });
 
   it("autoInstrumentFromEnv no-ops without credentials", () => {

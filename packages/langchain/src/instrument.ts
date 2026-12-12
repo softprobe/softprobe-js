@@ -1,16 +1,13 @@
 /**
  * Zero-setup LangChain instrumentation (env auto + `instrument()`).
  *
- * When standard OTLP headers contain the Ingestion Key, Softprobe registers
- * into LangChain configure hooks so every run is traced without editing
- * `callbacks`.
+ * When standard OTLP headers contain the Ingestion Key, Softprobe adds its
+ * handler to LangChain callback managers created by independent server requests.
  *
  * Opt out: SOFTPROBE_LANGCHAIN=0
  */
-import {
-  registerConfigureHook,
-  setContextVariable,
-} from "@langchain/core/context";
+import { CallbackManager } from "@langchain/core/callbacks/manager";
+import { setContextVariable } from "@langchain/core/context";
 import {
   SoftprobeClient,
   resolveSoftprobeConfigFromEnv,
@@ -47,10 +44,18 @@ export function instrument(
   params: CallbackHandlerParams = {},
 ): CallbackHandler {
   if (!hookRegistered) {
-    registerConfigureHook({
-      contextVar: SOFTPROBE_LANGCHAIN_CONTEXT_VAR,
-      inheritable: true,
-    });
+    const configure = CallbackManager._configureSync;
+    CallbackManager._configureSync = function (...args) {
+      const existing = configure.apply(this, args);
+      const handler = activeHandler;
+      if (!handler) return existing;
+
+      const manager = existing ?? new CallbackManager();
+      if (!manager.handlers.some((callback) => callback.name === handler.name)) {
+        manager.addHandler(handler, true);
+      }
+      return manager;
+    };
     hookRegistered = true;
   }
   if (activeHandler == null || Object.keys(params).length > 0) {
