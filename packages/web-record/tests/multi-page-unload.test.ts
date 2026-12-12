@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { context, propagation, trace } from "@opentelemetry/api";
 import { RecordSdk } from "../src/sdk.js";
 
-const COLLECTOR_URL = "https://collector.example.test/v1/traces";
+const COLLECTOR_URL = new URL("/v1/traces", location.origin).href;
 
 function setVisibilityState(state: "visible" | "hidden"): void {
   Object.defineProperty(document, "visibilityState", {
@@ -93,5 +93,31 @@ describe("RecordSdk multi-page unload and sessionStorage spill integration", () 
     await vi.waitFor(() =>
       expect(sessionStorage.getItem("_sp_unload_queue:travel-ota-web")).toBeNull(),
     );
+  });
+
+  it("sends cold cross-origin spans after the same page becomes visible", async () => {
+    const upload = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
+      new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", upload);
+    const recorder = RecordSdk.init({
+      ingestionKey: "spk_test",
+      otlpEndpoint: "https://collector.example.test/v1/traces",
+      serviceName: "travel-ota-web",
+      manual: true,
+    });
+    const tracer = (recorder as unknown as { browserRuntime: { tracer: ReturnType<typeof trace.getTracer> } }).browserRuntime.tracer;
+    tracer.startSpan("POST").end();
+    await Promise.resolve();
+
+    setVisibilityState("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(sessionStorage.getItem("_sp_unload_queue:travel-ota-web")).toBeTruthy();
+    expect(upload).not.toHaveBeenCalled();
+
+    setVisibilityState("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(sessionStorage.getItem("_sp_unload_queue:travel-ota-web")).toBeNull());
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]?.[1]?.keepalive).toBe(false);
   });
 });

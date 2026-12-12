@@ -26,6 +26,7 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
   private readonly headers: Record<string, string>;
   private readonly timeoutMillis: number;
   private readonly inflight = new Set<Promise<void>>();
+  private hasSuccessfulUpload = false;
   private stopped = false;
 
   constructor(options: BrowserOtlpExporterOptions) {
@@ -125,12 +126,17 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
     }
     if (!serialized) return;
 
+    const bytes = new Uint8Array(serialized);
+    const needsFirstCrossOriginUpload = !this.hasSuccessfulUpload
+      && globalThis.location !== undefined && this.url.origin !== globalThis.location.origin;
+    // The document can disappear before the first authenticated CORS preflight finishes.
+    if (needsFirstCrossOriginUpload && spill(bytes)) return;
     if (serialized.byteLength <= MAX_UNLOAD_KEEPALIVE_BYTES) {
-      this.sendKeepaliveOrSpill(new Uint8Array(serialized), spill);
+      this.sendKeepaliveOrSpill(bytes, spill);
       return;
     }
     if (spans.length === 1) {
-      spill(new Uint8Array(serialized));
+      if (!needsFirstCrossOriginUpload) spill(bytes);
       return;
     }
 
@@ -151,6 +157,8 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
         .then((response) => {
           if (response.status < 200 || response.status > 299) {
             spill(body);
+          } else {
+            this.hasSuccessfulUpload = true;
           }
         })
         .catch(() => {
@@ -229,6 +237,7 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
       await response.arrayBuffer().catch(() => undefined);
 
       if (response.status >= 200 && response.status <= 299) {
+        this.hasSuccessfulUpload = true;
         return { status: "success" };
       }
       if (isRetryableStatus(response.status)) {
