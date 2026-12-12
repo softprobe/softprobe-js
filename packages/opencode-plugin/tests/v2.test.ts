@@ -3,7 +3,7 @@ import { SoftprobeClient } from "@softprobe/tracing";
 import { expect, it, vi } from "vitest";
 import { injectOpenCodeToolHeaders, observeOpenCodeV2 } from "../src/v2.js";
 
-it("keeps each OpenCode V2 tool and reasoning event under its exact generation", async () => {
+async function openFixture(sessionID: string) {
   const exporter = new InMemorySpanExporter();
   const client = new SoftprobeClient({
     ingestionKey: "fixture", spanExporter: exporter, useSimpleProcessor: true, registerProvider: false,
@@ -24,13 +24,21 @@ it("keeps each OpenCode V2 tool and reasoning event under its exact generation",
     tool: { hook },
   } as unknown as Parameters<typeof observeOpenCodeV2>[0];
   const cleanup = await observeOpenCodeV2(ctx, client);
+  const invoke = (name: string, event: object) => hooks.get(name)!({ sessionID, ...event });
+  const send = (type: string, data: object = {}) =>
+    emit({ type, created: Date.now(), data: { sessionID, ...data } });
+  return { exporter, cleanup, invoke, send };
+}
+
+const model = { id: "fixture", providerID: "fixture" };
+const tokens = { input: 4, output: 2, reasoning: 0, cache: { read: 0, write: 0 } };
+
+it("keeps each OpenCode V2 tool and reasoning event under its exact generation", async () => {
+  const sessionID = "travel";
+  const { exporter, cleanup, invoke, send: emit } = await openFixture(sessionID);
+  const send = (type: string, assistantMessageID: string, data: object = {}) =>
+    emit(type, { assistantMessageID, ...data });
   try {
-    const sessionID = "travel";
-    const invoke = (name: string, event: object) => hooks.get(name)!({ sessionID, ...event });
-    const send = (type: string, messageID: string, data: object = {}) =>
-      emit({ type, created: Date.now(), data: { sessionID, assistantMessageID: messageID, ...data } });
-    const model = { id: "fixture", providerID: "fixture" };
-    const tokens = { input: 4, output: 2, reasoning: 0, cache: { read: 0, write: 0 } };
     invoke("prompt", { messageID: "user", prompt: { text: "Search and book a flight" } });
     invoke("context", { model, system: [], messages: [{ role: "user", content: "Search LHR to CDG" }], tools: {} });
 
@@ -52,6 +60,7 @@ it("keeps each OpenCode V2 tool and reasoning event under its exact generation",
     send("session.reasoning.ended", "book", { text: "Book the selected flight" });
     send("session.text.ended", "book", { text: "Booked" });
     send("session.step.ended", "book", { finish: "stop", tokens, cost: 0 });
+    emit("session.execution.succeeded");
 
     await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(8));
     const spans = exporter.getFinishedSpans();
@@ -74,6 +83,50 @@ it("keeps each OpenCode V2 tool and reasoning event under its exact generation",
         });
       }
     }
+  } finally {
+    await cleanup();
+  }
+});
+
+it("keeps a retry in its turn and releases that turn when execution fails", async () => {
+  const sessionID = "travel-retry";
+  const { exporter, cleanup, invoke, send } = await openFixture(sessionID);
+  const firstError = { type: "provider.transport", message: "Stream interrupted after output" };
+  const terminalError = { type: "provider.invalid-request", message: "Invalid provider request" };
+  try {
+    invoke("prompt", { messageID: "user-1", prompt: { text: "First trip" } });
+    invoke("context", { model, system: [], messages: [], tools: {} });
+    send("session.step.failed", { assistantMessageID: "assistant-1", error: firstError });
+    await vi.waitFor(() => expect(exporter.getFinishedSpans().map(span => span.name)).toEqual(["opencode.generation"]));
+
+    // OpenCode retries a partially emitted step with a fresh assistant message ID.
+    invoke("context", { model, system: [], messages: [], tools: {} });
+    send("session.step.failed", { assistantMessageID: "assistant-2", error: terminalError });
+    send("session.execution.failed", { error: terminalError });
+    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(3));
+
+    invoke("prompt", { messageID: "user-2", prompt: { text: "Search again" } });
+    invoke("context", { model, system: [], messages: [{ role: "user", content: "Paris" }], tools: {} });
+    invoke("execute.before", { messageID: "assistant-3", id: "new-search", tool: "travel", input: { stage: "search" } });
+    expect(injectOpenCodeToolHeaders({ sessionID, id: "new-search" }).traceparent).toBeDefined();
+    invoke("execute.after", { messageID: "assistant-3", id: "new-search", tool: "travel", status: "completed", result: { content: "Found flights" } });
+    send("session.text.ended", { assistantMessageID: "assistant-3", text: "Found flights" });
+    send("session.step.ended", { assistantMessageID: "assistant-3", finish: "stop", tokens, cost: 0 });
+    send("session.execution.succeeded");
+
+    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(6));
+    const spans = exporter.getFinishedSpans();
+    const [firstStep, retryStep, failedTurn, tool, secondStep, secondTurn] = spans;
+    expect(failedTurn.status.message).toBe("Session execution failed");
+    expect(failedTurn.attributes["sp.output"]).toContain("Invalid provider request");
+    expect(firstStep.status.message).toBe("Model call failed");
+    expect(firstStep.parentSpanId).toBe(failedTurn.spanContext().spanId);
+    expect(retryStep.parentSpanId).toBe(failedTurn.spanContext().spanId);
+    expect(secondTurn.attributes["sp.input"]).toContain("Search again");
+    expect(secondTurn.attributes["sp.output"]).toContain("Found flights");
+    expect(secondTurn.spanContext().traceId).not.toBe(failedTurn.spanContext().traceId);
+    expect(secondStep.parentSpanId).toBe(secondTurn.spanContext().spanId);
+    expect(tool.parentSpanId).toBe(secondStep.spanContext().spanId);
   } finally {
     await cleanup();
   }

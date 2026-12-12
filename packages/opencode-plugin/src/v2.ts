@@ -36,6 +36,7 @@ type Turn = {
   pending: StepInput[];
   steps: Map<string, Step>;
   tools: Map<string, Observation>;
+  output?: JsonValue;
 };
 
 function json(value: unknown): JsonValue {
@@ -73,10 +74,12 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
     return step;
   }
 
-  function finishTurn(sessionId: string, turn: Turn, output?: JsonValue): void {
+  function finishTurn(
+    sessionId: string, turn: Turn, output = turn.output, statusMessage?: string,
+  ): void {
     for (const tool of turn.tools.values()) tool.end({ statusMessage: "Session ended before tool completion" });
-    for (const step of turn.steps.values()) step.span.end();
-    turn.span.end({ output });
+    for (const step of turn.steps.values()) step.span.end({ statusMessage });
+    turn.span.end({ output, statusMessage });
     turns.delete(sessionId);
     if (activeTools.get(sessionId) === turn.tools) activeTools.delete(sessionId);
   }
@@ -137,12 +140,26 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
     for await (const event of ctx.event.subscribe({
       signal: events.signal,
       types: ["session.step.started", "session.step.ended", "session.step.failed",
-        "session.text.ended", "session.reasoning.ended"],
+        "session.text.ended", "session.reasoning.ended", "session.execution.succeeded",
+        "session.execution.failed", "session.execution.interrupted"],
     })) {
       const data = event.data;
       const turn = turns.get(data.sessionID);
       if (!turn) continue;
-      const step = stepFor(turn, data.sessionID, data.assistantMessageID, event.created);
+      if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" ||
+          event.type === "session.execution.interrupted") {
+        if (event.type === "session.execution.failed") {
+          finishTurn(data.sessionID, turn, json(event.data.error), "Session execution failed");
+        } else if (event.type === "session.execution.interrupted") {
+          finishTurn(data.sessionID, turn, json({ reason: event.data.reason }), "Session execution interrupted");
+        } else {
+          finishTurn(data.sessionID, turn);
+        }
+        void client.forceFlush().catch(report);
+        continue;
+      }
+      const messageID = event.data.assistantMessageID;
+      const step = stepFor(turn, data.sessionID, messageID, event.created);
       switch (event.type) {
         case "session.text.ended":
           step.text.push(event.data.text);
@@ -154,11 +171,11 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
             sessionId: data.sessionID,
             startTime: event.created,
             output: { text: event.data.text },
-            metadata: { messageID: data.assistantMessageID },
+            metadata: { messageID },
           }).end({ endTime: event.created });
           break;
         case "session.step.failed":
-          step.span.end({ output: json(event.data.error), statusMessage: "Model call failed" });
+          step.span.end({ output: json(event.data.error), endTime: event.created, statusMessage: "Model call failed" });
           break;
         case "session.step.ended": {
           const { finish, tokens, cost } = event.data;
@@ -170,10 +187,7 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
               totalTokens: tokens.input + tokens.output + tokens.reasoning },
             cost: { total: cost },
           });
-          if (finish !== "tool-calls") {
-            finishTurn(data.sessionID, turn, output);
-            void client.forceFlush().catch(report);
-          }
+          turn.output = output;
           break;
         }
       }
