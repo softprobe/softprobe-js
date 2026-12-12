@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   SoftprobeClient,
   recordToolCalls,
@@ -9,7 +9,25 @@ import {
   type JsonValue,
 } from "@softprobe/tracing";
 
-import { recordPiReasoning } from "./observer.js";
+import { recordPiReasoning, withToolSpan, type PiToolRequest } from "./observer.js";
+
+type SessionManager = ExtensionContext["sessionManager"];
+type SessionTools = { sessionId: string; tools: Map<string, Observation> };
+// Pi can load the installed extension and an application import from separate package roots.
+const sessionToolsKey = Symbol.for("@softprobe/pi/extension-tool-context");
+const runtime = globalThis as typeof globalThis & {
+  [sessionToolsKey]?: WeakMap<SessionManager, SessionTools>;
+};
+const sessionTools = runtime[sessionToolsKey] ??= new WeakMap<SessionManager, SessionTools>();
+
+export function withPiExtensionToolContext<T>(
+  sessionManager: SessionManager,
+  toolCallId: string,
+  send: PiToolRequest<T>,
+): T {
+  const session = sessionTools.get(sessionManager);
+  return withToolSpan(session?.tools.get(toolCallId), session?.sessionId, send);
+}
 
 function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? null));
@@ -19,6 +37,7 @@ export default function softprobePi(pi: ExtensionAPI): void {
   let client: SoftprobeClient | undefined;
   let agent: Observation | undefined;
   let generation: Generation | undefined;
+  let sessionManager: SessionManager | undefined;
   let sessionId = "";
   let output: JsonValue = null;
   let agentError: string | undefined;
@@ -50,6 +69,8 @@ export default function softprobePi(pi: ExtensionAPI): void {
         timeoutMs: 2000,
         retryExport: false,
       });
+      sessionManager = ctx.sessionManager;
+      sessionTools.set(sessionManager, { sessionId, tools });
     });
   });
   pi.on("before_agent_start", (event) => {
@@ -155,6 +176,9 @@ export default function softprobePi(pi: ExtensionAPI): void {
     safe(() => {
       for (const tool of tools.values()) tool.end({ statusMessage: "Session ended before tool completion" });
       tools.clear();
+      if (sessionManager && sessionTools.get(sessionManager)?.tools === tools) {
+        sessionTools.delete(sessionManager);
+      }
       generation?.end({ statusMessage: "Session ended before generation completed" });
       agent?.end({ statusMessage: "Session ended before agent completed" });
     });

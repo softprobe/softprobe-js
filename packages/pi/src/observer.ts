@@ -9,6 +9,22 @@ import {
 type Headers = Record<string, string>;
 export type PiToolRequest<T> = (injectHeaders: (headers?: Headers) => Headers) => T;
 
+export function withToolSpan<T>(
+  tool: Observation | undefined,
+  sessionId: string | undefined,
+  send: PiToolRequest<T>,
+): T {
+  const spanContext = tool?.otelSpan.spanContext();
+  if (!spanContext || !trace.isSpanContextValid(spanContext)) return send(headers => ({ ...headers }));
+  const toolContext = setSessionBaggage(trace.setSpanContext(context.active(), spanContext), sessionId);
+  const injectHeaders = (headers?: Headers) => injectTraceHeaders(headers, toolContext);
+  const requestContext = trace.setSpanContext(toolContext, {
+    ...spanContext,
+    traceState: createTraceState(injectHeaders().tracestate),
+  });
+  return context.with(requestContext, send, undefined, injectHeaders);
+}
+
 export type PiTraceClient = Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">
   & Partial<Pick<SoftprobeClient, "startEvent">>;
 
@@ -108,15 +124,7 @@ export function createPiObserver(options: { client: PiTraceClient; sessionId: st
   }
 
   function withToolContext<T>(toolCallId: string, send: PiToolRequest<T>): T {
-    const spanContext = tools.get(toolCallId)?.otelSpan.spanContext();
-    if (!spanContext || !trace.isSpanContextValid(spanContext)) return send(headers => ({ ...headers }));
-    const toolContext = setSessionBaggage(trace.setSpanContext(context.active(), spanContext), options.sessionId);
-    const injectHeaders = (headers?: Headers) => injectTraceHeaders(headers, toolContext);
-    const requestContext = trace.setSpanContext(toolContext, {
-      ...spanContext,
-      traceState: createTraceState(injectHeaders().tracestate),
-    });
-    return context.with(requestContext, send, undefined, injectHeaders);
+    return withToolSpan(tools.get(toolCallId), options.sessionId, send);
   }
 
   function close(): void {

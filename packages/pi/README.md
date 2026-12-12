@@ -8,6 +8,23 @@ Pi's provider request hook is transport-dependent and can expose incremental req
 
 The extension records a response ID and response model when Pi supplies them. A failed tool execution is marked with Blackbox tool status `error`. When Pi returns a visible thinking block, the integration records a reasoning observation under its generation. Providers can omit these fields.
 
+For a coding-agent tool, pass the session manager and call ID from Pi's `execute` handler to `withPiExtensionToolContext`. The same helper works when you embed the coding-agent extension.
+
+```ts
+import { withPiExtensionToolContext } from "@softprobe/pi";
+
+async function execute(toolCallId, input, signal, _onUpdate, ctx) {
+  return withPiExtensionToolContext(ctx.sessionManager, toolCallId, injectHeaders =>
+    fetch(new URL("/api/flights/search", travelApiUrl), {
+      method: "POST",
+      headers: injectHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(input),
+      signal,
+    }),
+  );
+}
+```
+
 ## Embedded Pi agent core
 
 For an application using `@earendil-works/pi-agent-core` 0.80.10 directly, install `@softprobe/pi` and `@softprobe/tracing`, then import `attachPiAgent` from `@softprobe/pi/core`. Attach it to an idle `Agent` with a `SoftprobeClient` and the application's stable conversation ID before prompting. Detach after the agent is idle, then shut down the client when the application no longer needs it. The core adapter records model context, responses, and tool calls; it does not require the Pi coding-agent extension.
