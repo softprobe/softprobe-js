@@ -99,13 +99,14 @@ describe("RecordSdk multi-page unload and sessionStorage spill integration", () 
     const upload = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
       new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", upload);
-    RecordSdk.init({
+    const recorder = RecordSdk.init({
       ingestionKey: "spk_test",
       otlpEndpoint: "https://collector.example.test/v1/traces",
       serviceName: "travel-ota-web",
       manual: true,
     });
-    trace.getTracer("test").startSpan("POST").end();
+    const tracer = (recorder as unknown as { browserRuntime: { tracer: ReturnType<typeof trace.getTracer> } }).browserRuntime.tracer;
+    tracer.startSpan("POST").end();
 
     setVisibilityState("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
