@@ -100,10 +100,20 @@ export class RecordSdk implements WebRecordController {
   };
 
   private readonly onVisibilityChange = (): void => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
       this.flushOnUnloadSync();
+    } else if (document.visibilityState === "visible") {
+      this.drainUnloadQueue();
     }
   };
+
+  private drainUnloadQueue(): void {
+    const runtime = this.browserRuntime;
+    if (runtime && !this.exportDisabled) {
+      void this.unloadQueue.drain((bytes) => runtime.sendSerializedBytes(bytes));
+    }
+  }
 
   private constructor(
     options: WebRecordInitOptions & {
@@ -190,11 +200,7 @@ export class RecordSdk implements WebRecordController {
       void this.collectSystemInfo().then((info) => {
         if (!this.systemInfo) this.systemInfo = info;
       });
-      if (this.browserRuntime) {
-        void this.unloadQueue.drain((bytes) =>
-          this.browserRuntime!.sendSerializedBytes(bytes),
-        );
-      }
+      this.drainUnloadQueue();
       if (typeof window !== "undefined") {
         if (activeWindowPageHide) {
           window.removeEventListener("pagehide", activeWindowPageHide);
