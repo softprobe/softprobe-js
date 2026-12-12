@@ -79,9 +79,11 @@ export class UnloadSpillQueue {
 
     let sent = 0;
     for (const entry of entries) {
-      const removeEntry = () => this.removeEntrySync(storage, (item) =>
-        item.createdAtMs === entry.createdAtMs && item.bytesBase64 === entry.bytesBase64,
-      );
+      const matches = (item: QueuedOtlpEntry) =>
+        item.createdAtMs === entry.createdAtMs && item.bytesBase64 === entry.bytesBase64;
+      // An earlier document may have acknowledged this entry while another upload ran.
+      if (!this.readEntries(storage, Date.now()).some(matches)) continue;
+      const removeEntry = () => this.removeEntrySync(storage, matches);
       const payload = base64ToUint8Array(entry.bytesBase64);
       if (!payload) {
         removeEntry();
