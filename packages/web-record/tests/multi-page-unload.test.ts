@@ -95,6 +95,40 @@ describe("RecordSdk multi-page unload and sessionStorage spill integration", () 
     );
   });
 
+  it("hands an in-flight cross-origin export to the next document when navigation interrupts it", async () => {
+    let finishOriginalUpload: (response: Response) => void = () => undefined;
+    const originalUpload = new Promise<Response>(resolve => { finishOriginalUpload = resolve; });
+    const upload = vi.fn()
+      .mockReturnValueOnce(originalUpload)
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", upload);
+    const endpoint = "https://collector.example.test/v1/traces";
+    const options = { ingestionKey: "spk_test", otlpEndpoint: endpoint, serviceName: "travel-ota-web", manual: true };
+    const recorder = RecordSdk.init(options);
+    const tracer = (recorder as unknown as { browserRuntime: { tracer: ReturnType<typeof trace.getTracer> } }).browserRuntime.tracer;
+    tracer.startSpan("POST").end();
+    let flush: Promise<boolean> | undefined;
+    try {
+      flush = recorder.flush();
+      await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+      window.dispatchEvent(new Event("pagehide"));
+      setVisibilityState("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      const queueKey = "_sp_unload_queue:travel-ota-web";
+      const queue = JSON.parse(sessionStorage.getItem(queueKey) ?? "[]");
+      expect(queue).toHaveLength(1);
+      expect(upload).toHaveBeenCalledTimes(1);
+
+      RecordSdk.init(options);
+      await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+      expect(upload.mock.calls[1]?.[1].body).toEqual(upload.mock.calls[0]?.[1].body);
+      await vi.waitFor(() => expect(sessionStorage.getItem(queueKey)).toBeNull());
+    } finally {
+      finishOriginalUpload(new Response(null, { status: 400 }));
+      await flush;
+    }
+  });
+
   it("sends cold cross-origin spans after the same page becomes visible", async () => {
     const upload = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
       new Response(null, { status: 200 }));

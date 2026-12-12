@@ -159,6 +159,29 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     expect(fetchMock.mock.calls.map(([, options]) => options?.keepalive)).toEqual([false]);
   });
 
+  it("discards the saved bytes when the original export is acknowledged during navigation", async () => {
+    let finishUpload: (response: Response) => void = () => undefined;
+    const upload = new Promise<Response>(resolve => { finishUpload = resolve; });
+    const fetchMock = vi.fn(() => upload);
+    vi.stubGlobal("fetch", fetchMock);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: "https://collector.example.test/v1/traces" });
+    const spill = vi.fn((_bytes: Uint8Array) => true);
+    const discard = vi.fn();
+    const notify = vi.fn();
+    exporter.export([makeSpan("POST")], notify);
+    exporter.exportUnloadSync([], spill, discard);
+    exporter.exportUnloadSync([], spill, discard);
+    expect(spill).toHaveBeenCalledTimes(1);
+    expect(discard).not.toHaveBeenCalled();
+
+    finishUpload(new Response(null, { status: 200 }));
+    await exporter.forceFlush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({ code: ExportResultCode.SUCCESS });
+    expect(discard).toHaveBeenCalledOnce();
+    expect(discard.mock.calls[0]?.[0]).toBe(spill.mock.calls[0]?.[0]);
+  });
+
   it("attempts a keepalive upload when session storage cannot buffer a cold cross-origin batch", async () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
       new Response(null, { status: 200 }));
