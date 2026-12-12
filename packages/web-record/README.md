@@ -10,7 +10,7 @@ npm install @softprobe/web-record
 
 The package includes the OpenTelemetry browser SDK, its Fetch and XHR instrumentations, and the OTLP exporter as dependencies. Import `RecordSdk` from `@softprobe/web-record`. Your app does not need to import or configure OpenTelemetry.
 
-On a fast navigation, the SDK saves pending telemetry in session storage when the cross-origin collector still needs its first successful upload. The next same-origin page sends the saved telemetry. A page that becomes visible again also attempts delivery.
+On a fast navigation, the SDK saves pending telemetry for a cross-origin collector in session storage. The next same-origin page in the same tab sends the saved telemetry. A page that becomes visible again also attempts delivery.
 
 ## Start capture
 

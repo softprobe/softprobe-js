@@ -137,7 +137,7 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     expect(ExportResultCode.SUCCESS).toBe(0);
   });
 
-  it("persists pending spans before the first cross-origin upload and uses keepalive after delivery", async () => {
+  it("persists pending cross-origin spans at navigation even after a successful upload", async () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
       new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -155,8 +155,8 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     expect(await exporter.sendSerialized(spilled[0]!)).toBe(true);
     exporter.exportUnloadSync([makeSpan("POST", 512)], spill);
     await exporter.forceFlush();
-    expect(spilled).toHaveLength(1);
-    expect(fetchMock.mock.calls.map(([, options]) => options?.keepalive)).toEqual([false, true]);
+    expect(spilled).toHaveLength(2);
+    expect(fetchMock.mock.calls.map(([, options]) => options?.keepalive)).toEqual([false]);
   });
 
   it("attempts a keepalive upload when session storage cannot buffer a cold cross-origin batch", async () => {
