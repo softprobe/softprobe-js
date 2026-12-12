@@ -4,11 +4,31 @@ import {
   type Generation, type JsonValue, type Observation, type SoftprobeClient,
 } from "@softprobe/tracing";
 
+export type PiTraceClient = Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">
+  & Partial<Pick<SoftprobeClient, "startEvent">>;
+
+export function recordPiReasoning(
+  client: Pick<PiTraceClient, "startEvent">,
+  generation: Generation,
+  sessionId: string,
+  content: ReadonlyArray<{ type: string; thinking?: string }>,
+): void {
+  for (const part of content) {
+    if (part.type !== "thinking" || !part.thinking?.trim()) continue;
+    client.startEvent?.({
+      name: "pi.generation.reasoning",
+      parent: generation,
+      sessionId,
+      output: { text: part.thinking },
+    }).end();
+  }
+}
+
 function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? null));
 }
 
-export function createPiObserver(options: { client: Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">; sessionId: string }) {
+export function createPiObserver(options: { client: PiTraceClient; sessionId: string }) {
   let root: Observation | undefined;
   let generation: Generation | undefined;
   let output: JsonValue = null;
@@ -55,6 +75,7 @@ export function createPiObserver(options: { client: Pick<SoftprobeClient, "start
                 cost: { input: message.usage.cost.input, output: message.usage.cost.output, total: message.usage.cost.total },
                 finishReasons: [message.stopReason], ...(error ? { statusMessage: error } : {}) });
               recordToolCalls(generation, message.content.filter(part => part.type === "toolCall"));
+              recordPiReasoning(options.client, generation, options.sessionId, message.content);
               generation.end();
             }
           }

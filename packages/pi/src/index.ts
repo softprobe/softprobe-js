@@ -9,6 +9,8 @@ import {
   type JsonValue,
 } from "@softprobe/tracing";
 
+import { recordPiReasoning } from "./observer.js";
+
 function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? null));
 }
@@ -112,6 +114,7 @@ export default function softprobePi(pi: ExtensionAPI): void {
         ...(agentError ? { statusMessage: agentError } : {}),
       });
       recordToolCalls(generation, message.content.filter(part => part.type === "toolCall"));
+      if (client) recordPiReasoning(client, generation, sessionId, message.content);
     });
   });
   pi.on("tool_execution_start", (event) => {
