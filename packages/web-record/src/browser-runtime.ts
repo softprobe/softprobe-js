@@ -69,7 +69,10 @@ export type BrowserRuntime = {
   hasPendingTelemetry: () => boolean;
   waitForIdle: () => Promise<void>;
   forceFlush: () => Promise<void>;
-  flushUnloadSync: (spill: (bytes: Uint8Array) => boolean) => void;
+  flushUnloadSync: (
+    spill: (bytes: Uint8Array) => boolean,
+    discardSpill: (bytes: Uint8Array) => void,
+  ) => void;
   sendSerializedBytes: (bytes: Uint8Array) => Promise<boolean>;
   setSessionId: (sessionId: string) => void;
   shutdown: () => Promise<void>;
@@ -160,15 +163,14 @@ export function createBrowserRuntime(
         lifecycle.markFlushed();
       }
     },
-    flushUnloadSync: (spill) => {
+    flushUnloadSync: (spill, discardSpill) => {
       const pending = batchProcessor.drainSync();
-      if (pending.length === 0) return;
       if (otlpExporter) {
-        otlpExporter.exportUnloadSync(pending, spill);
-      } else {
+        otlpExporter.exportUnloadSync(pending, spill, discardSpill);
+      } else if (pending.length > 0) {
         exporter.export(pending, () => undefined);
       }
-      lifecycle.markFlushed();
+      if (pending.length > 0) lifecycle.markFlushed();
     },
     sendSerializedBytes: async (bytes) => {
       if (!otlpExporter) return true;
