@@ -107,6 +107,7 @@ describe("RecordSdk multi-page unload and sessionStorage spill integration", () 
     });
     const tracer = (recorder as unknown as { browserRuntime: { tracer: ReturnType<typeof trace.getTracer> } }).browserRuntime.tracer;
     tracer.startSpan("POST").end();
+    await Promise.resolve();
 
     setVisibilityState("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
