@@ -26,6 +26,23 @@ Enable OpenTelemetry and add the plugin in `opencode.json` / `opencode.jsonc`:
 
 Restart OpenCode after changing the config.
 
+For OpenCode V2, put the candidate package in the `plugins` array. The V2 setup uses OpenCode's public tool and session hooks. Pass the tool's `context` to `injectOpenCodeToolHeaders` when the tool calls your REST service.
+
+```ts
+import { injectOpenCodeToolHeaders } from "@softprobe/opencode-plugin";
+
+async function execute(input, context) {
+  const response = await fetch(new URL("/api/flights/search", travelApiUrl), {
+    method: "POST",
+    headers: injectOpenCodeToolHeaders(context, { "content-type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  return { content: await response.text() };
+}
+```
+
+The helper links the request to the active tool span. It uses the call ID OpenCode V2 supplies to both the execution hook and your tool.
+
 ## Credentials
 
 Create `opencode-softprobe.json` in the OpenCode / spcode global config directory:

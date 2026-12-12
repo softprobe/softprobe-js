@@ -8,6 +8,7 @@ import {
   SoftprobeSessionTracer,
 } from "./softprobe.js";
 import { BoundedMap } from "./bounded.js";
+import { setupOpenCodeV2 } from "./v2.js";
 import type {
   MessagePart,
   SessionLifecycleEvent,
@@ -452,9 +453,12 @@ export const SoftprobePlugin: Plugin = async (input) => {
  * Required so file:// installs do not fall through to legacy export scanning,
  * which would invoke every exported function/class (including Error subclasses).
  */
+export { injectOpenCodeToolHeaders } from "./v2.js";
+
 export default {
   id: "softprobe-opencode",
   server: SoftprobePlugin,
+  setup: setupOpenCodeV2,
 };
 
 export {
