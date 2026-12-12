@@ -213,6 +213,31 @@ function resetTestState(): void {
 }
 
 describe("RecordSdk", () => {
+  it("enables capture without a key for an explicit same-origin traces proxy", () => {
+    const sdk = RecordSdk.init({
+      manual: true,
+      otlp: { tracesEndpoint: "/telemetry/v1/traces" },
+    });
+
+    expect(sdk.enabled).toBe(true);
+    expect(testState.runtimeOptions).toMatchObject({
+      ingestionKey: "",
+      otlpEndpoint: new URL("/telemetry/v1/traces", location.origin).href,
+    });
+  });
+
+  it("keeps cross-origin export disabled without a workspace key", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const sdk = RecordSdk.init({
+      manual: true,
+      otlp: { tracesEndpoint: "https://collector.example.test/v1/traces" },
+    });
+
+    expect(sdk.enabled).toBe(false);
+    expect(testState.createBrowserRuntime).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+  });
+
   afterEach(() => {
     sessionStorage.clear();
     rrwebRecordMock.mockClear();
