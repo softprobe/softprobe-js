@@ -4,9 +4,9 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 function createAgent(sessionId) {
   let count = 0;
   const model = { id: 'fixture-model', name: 'Fixture', api: 'openai-completions', provider: 'fixture', baseUrl: 'http://localhost', reasoning: true, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10000, maxTokens: 1000 };
-  return new Agent({
+  const agent = new Agent({
     sessionId,
-    initialState: { model, systemPrompt: 'fixture system', tools: [{ name: 'echo', label: 'Echo', description: 'Echo input', parameters: { type: 'object', properties: { text: { type: 'string' }, api_key: { type: 'string' } }, required: ['text'] }, execute: async (_id, args) => ({ content: [{ type: 'text', text: `result ${args.text}` }], details: {} }) }] },
+    initialState: { model, systemPrompt: 'fixture system', tools: [{ name: 'echo', label: 'Echo', description: 'Echo input', parameters: { type: 'object', properties: { text: { type: 'string' }, api_key: { type: 'string' } }, required: ['text'] }, execute: echo }] },
     streamFn: (selectedModel) => {
       const n = count++;
       const tool = n % 2 === 0;
@@ -22,6 +22,19 @@ function createAgent(sessionId) {
       return stream;
     },
   });
+  async function echo(toolCallId, args) {
+    const endpoint = process.argv[2];
+    if (endpoint) {
+      const { withPiToolContext } = await import('@softprobe/pi/core');
+      const response = await withPiToolContext(agent, toolCallId, () =>
+        fetch(endpoint, { method: 'POST' }),
+      );
+      if (!response.ok) throw new Error('Tool fixture request failed');
+      await response.text();
+    }
+    return { content: [{ type: 'text', text: `result ${args.text}` }], details: {} };
+  }
+  return agent;
 }
 
 const first = createAgent('conversation-a');

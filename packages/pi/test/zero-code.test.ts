@@ -16,9 +16,15 @@ function attributes(values: OtlpAttribute[]) {
 
 it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and keeps chats separate', async () => {
   const received: OtlpRequest[] = [];
+  const toolRequests: Array<{ tracestate: string | undefined; baggage: string | undefined }> = [];
   let rejectExports = false;
   let failedExports = 0;
   const server = createServer((request, response) => {
+    if (request.url === '/travel') {
+      toolRequests.push({ tracestate: request.headers.tracestate, baggage: request.headers.baggage });
+      response.end('OK');
+      return;
+    }
     const chunks: Buffer[] = [];
     request.on('data', chunk => chunks.push(Buffer.from(chunk)));
     request.on('end', () => {
@@ -33,8 +39,8 @@ it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No collector address');
   const fixture = resolve('test/zero-code-app.mjs');
-  const run = ({ enabled, noSessionId = false, fixturePath = fixture, otelSdk = true, dropSessionId = false, awaitReentrant = false, endFailure = false, otelEsmLoader = false, invalidSessionId = false, throwingSessionId = false }: { enabled: boolean; noSessionId?: boolean; fixturePath?: string; otelSdk?: boolean; dropSessionId?: boolean; awaitReentrant?: boolean; endFailure?: boolean; otelEsmLoader?: boolean; invalidSessionId?: boolean; throwingSessionId?: boolean }) => new Promise<{ code: number | null; output: string }>((done, reject) => {
-    const child = spawn(process.execPath, [fixturePath], { cwd: process.cwd(), env: {
+  const run = ({ enabled, noSessionId = false, fixturePath = fixture, otelSdk = true, dropSessionId = false, awaitReentrant = false, endFailure = false, otelEsmLoader = false, invalidSessionId = false, throwingSessionId = false, outboundUrl }: { enabled: boolean; noSessionId?: boolean; fixturePath?: string; otelSdk?: boolean; dropSessionId?: boolean; awaitReentrant?: boolean; endFailure?: boolean; otelEsmLoader?: boolean; invalidSessionId?: boolean; throwingSessionId?: boolean; outboundUrl?: string }) => new Promise<{ code: number | null; output: string }>((done, reject) => {
+    const child = spawn(process.execPath, outboundUrl ? [fixturePath, outboundUrl] : [fixturePath], { cwd: process.cwd(), env: {
       ...process.env,
       NODE_OPTIONS: enabled ? `${otelEsmLoader ? '--experimental-loader=@opentelemetry/instrumentation/hook.mjs ' : ''}${otelSdk ? '--import @opentelemetry/auto-instrumentations-node/register ' : ''}--import @softprobe/pi/register` : '',
       OTEL_SERVICE_NAME: 'pi-zero-code-test', OTEL_RESOURCE_ATTRIBUTES: 'agent.name=pi-zero-code-test', OTEL_TRACES_EXPORTER: 'otlp', OTEL_METRICS_EXPORTER: 'none', OTEL_LOGS_EXPORTER: 'none',
@@ -57,7 +63,7 @@ it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and
     expect(preloadOnly.code, preloadOnly.output).toBe(0);
     expect(preloadOnly.output).toContain('application completed');
     expect(received).toHaveLength(0);
-    const instrumented = await run({ enabled: true });
+    const instrumented = await run({ enabled: true, outboundUrl: `http://127.0.0.1:${address.port}/travel` });
     expect(instrumented.code, instrumented.output).toBe(0);
     expect(instrumented.output).toContain('application completed');
     const groups = received.flatMap(req => req.resourceSpans ?? []);
@@ -69,6 +75,7 @@ it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and
     expect(agents).toHaveLength(4);
     expect(generations).toHaveLength(8);
     expect(tools).toHaveLength(4);
+    expect(toolRequests).toHaveLength(4);
     expect(JSON.stringify(received)).not.toContain('fixture-secret-value');
     expect(JSON.stringify(received)).toContain('[REDACTED]');
     const grouped = agents.map(span => attributes(span.attributes)['sp.session.id']);
@@ -107,6 +114,13 @@ it('traces unchanged Pi applications through the OpenTelemetry zero-code SDK and
       expect(toolFields['gen_ai.tool.name']).toBe('echo');
       expect(toolFields['gen_ai.tool.call.id']).toContain('call-');
       expect(toolFields['sp.tool.status']).toBe('ok');
+      expect(toolRequests).toContainEqual({
+        tracestate: `sp=tid:${tool!.traceId};sid:${tool!.spanId}`,
+        baggage: `sp.session.id=${session}`,
+      });
+      const requestSpans = spans.filter(span => span.name === 'POST' && span.parentSpanId === tool!.spanId);
+      expect(requestSpans).toHaveLength(1);
+      expect(requestSpans[0].traceId).toBe(tool!.traceId);
       const parent = children.find(span => span.spanId === tool!.parentSpanId)!;
       expect(BigInt(parent.endTimeUnixNano)).toBeLessThanOrEqual(BigInt(tool!.startTimeUnixNano));
       expect(BigInt(tool!.endTimeUnixNano)).toBeGreaterThanOrEqual(BigInt(tool!.startTimeUnixNano));

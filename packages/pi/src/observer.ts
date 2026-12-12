@@ -1,8 +1,13 @@
 import type { AgentEvent, StreamFn } from "@earendil-works/pi-agent-core";
+import { context, trace } from "@opentelemetry/api";
 import {
-  recordToolCalls, recordToolDefinitions, toolResultEventPayload,
+  extractTraceContext, injectTraceHeaders, recordToolCalls, recordToolDefinitions,
+  setSessionBaggage, toolResultEventPayload,
   type Generation, type JsonValue, type Observation, type SoftprobeClient,
 } from "@softprobe/tracing";
+
+type Headers = Record<string, string>;
+export type PiToolRequest<T> = (injectHeaders: (headers?: Headers) => Headers) => T;
 
 export type PiTraceClient = Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">
   & Partial<Pick<SoftprobeClient, "startEvent">>;
@@ -102,6 +107,15 @@ export function createPiObserver(options: { client: PiTraceClient; sessionId: st
     });
   }
 
+  function withToolContext<T>(toolCallId: string, send: PiToolRequest<T>): T {
+    const span = tools.get(toolCallId)?.otelSpan;
+    if (!span || !trace.isSpanContextValid(span.spanContext())) return send(headers => ({ ...headers }));
+    const toolContext = setSessionBaggage(trace.setSpan(context.active(), span), options.sessionId);
+    const injectHeaders = (headers?: Headers) => injectTraceHeaders(headers, toolContext);
+    const requestContext = extractTraceContext(injectHeaders(), toolContext);
+    return context.with(requestContext, send, undefined, injectHeaders);
+  }
+
   function close(): void {
     safe(() => {
       for (const tool of tools.values()) tool.end({ statusMessage: "Agent ended before tool completion" });
@@ -113,5 +127,5 @@ export function createPiObserver(options: { client: PiTraceClient; sessionId: st
     });
   }
 
-  return { beforeStream, onEvent, close };
+  return { beforeStream, onEvent, withToolContext, close };
 }
