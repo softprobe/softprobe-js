@@ -26,6 +26,7 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
   private readonly headers: Record<string, string>;
   private readonly timeoutMillis: number;
   private readonly inflight = new Set<Promise<void>>();
+  private readonly unacknowledged = new Map<Uint8Array, (() => void) | undefined>();
   private stopped = false;
 
   constructor(options: BrowserOtlpExporterOptions) {
@@ -67,11 +68,14 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
     }
 
     const body = new Uint8Array(serialized);
+    if (this.isCrossOrigin()) this.unacknowledged.set(body, undefined);
     const task = context.with(suppressTracing(context.active()), () => this.sendWithRetry(body))
       .then((result) => {
+        if (result.code === ExportResultCode.SUCCESS) this.unacknowledged.get(body)?.();
         resultCallback(result);
       })
       .finally(() => {
+        this.unacknowledged.delete(body);
         this.inflight.delete(task);
       });
     this.inflight.add(task);
@@ -95,8 +99,19 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
     return result.code === ExportResultCode.SUCCESS;
   }
 
-  exportUnloadSync(spans: ReadableSpan[], spill: (bytes: Uint8Array) => boolean): void {
-    if (this.stopped || spans.length === 0) return;
+  exportUnloadSync(
+    spans: ReadableSpan[],
+    spill: (bytes: Uint8Array) => boolean,
+    discardSpill: (bytes: Uint8Array) => void = () => undefined,
+  ): void {
+    if (this.stopped) return;
+
+    // The batch processor may have already handed these bytes to fetch when navigation starts.
+    for (const [bytes, acknowledge] of this.unacknowledged) {
+      if (!acknowledge && spill(bytes)) {
+        this.unacknowledged.set(bytes, () => discardSpill(bytes));
+      }
+    }
 
     const traceSpans: ReadableSpan[] = [];
     const recordingSpans: ReadableSpan[] = [];
@@ -110,6 +125,10 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
 
     this.dispatchUnloadGroup(traceSpans, spill);
     this.dispatchUnloadGroup(recordingSpans, spill);
+  }
+
+  private isCrossOrigin(): boolean {
+    return globalThis.location !== undefined && this.url.origin !== globalThis.location.origin;
   }
 
   private dispatchUnloadGroup(
@@ -126,7 +145,7 @@ export class BrowserOtlpProtoSpanExporter implements SpanExporter {
     if (!serialized) return;
 
     const bytes = new Uint8Array(serialized);
-    const crossOrigin = globalThis.location !== undefined && this.url.origin !== globalThis.location.origin;
+    const crossOrigin = this.isCrossOrigin();
     // A previous upload does not guarantee the browser still has a cached CORS preflight.
     if (crossOrigin && spill(bytes)) return;
     if (serialized.byteLength <= MAX_UNLOAD_KEEPALIVE_BYTES) {

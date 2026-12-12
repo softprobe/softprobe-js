@@ -30,6 +30,27 @@ describe("UnloadSpillQueue", () => {
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
+  it("skips a queued upload acknowledged by the previous document while another upload runs", async () => {
+    const oldDocument = new UnloadSpillQueue(KEY);
+    const newDocument = new UnloadSpillQueue(KEY);
+    const first = new Uint8Array([1]);
+    const acknowledged = new Uint8Array([2]);
+    const last = new Uint8Array([3]);
+    for (const bytes of [first, acknowledged, last]) oldDocument.enqueueSync(bytes);
+
+    let finishFirst: (ok: boolean) => void = () => undefined;
+    const firstUpload = new Promise<boolean>(resolve => { finishFirst = resolve; });
+    const send = vi.fn().mockReturnValueOnce(firstUpload).mockResolvedValue(true);
+    const drained = newDocument.drain(send);
+    expect(send).toHaveBeenCalledOnce();
+    oldDocument.discardSync(acknowledged);
+    finishFirst(true);
+
+    expect(await drained).toBe(2);
+    expect(send.mock.calls).toEqual([[first], [last]]);
+    expect(newDocument.size()).toBe(0);
+  });
+
   it("evicts oldest entries when total buffered bytes exceed maxQueueBytes", async () => {
     const queue = new UnloadSpillQueue(KEY, 10);
     expect(queue.enqueueSync(new Uint8Array([1, 1, 1, 1, 1, 1]))).toBe(true);

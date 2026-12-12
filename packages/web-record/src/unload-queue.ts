@@ -46,6 +46,13 @@ export class UnloadSpillQueue {
     return this.writeEntriesWithEviction(storage, entries);
   }
 
+  discardSync(bytes: Uint8Array): void {
+    const storage = getSessionStorage();
+    if (!storage) return;
+    const encoded = uint8ArrayToBase64(bytes);
+    this.removeEntrySync(storage, (entry) => entry.bytesBase64 === encoded);
+  }
+
   drain(send: (bytes: Uint8Array) => Promise<boolean>): Promise<number> {
     if (this.draining) return this.draining;
     const run = this.drainInternal(send).finally(() => {
@@ -72,9 +79,14 @@ export class UnloadSpillQueue {
 
     let sent = 0;
     for (const entry of entries) {
+      const matches = (item: QueuedOtlpEntry) =>
+        item.createdAtMs === entry.createdAtMs && item.bytesBase64 === entry.bytesBase64;
+      // An earlier document may have acknowledged this entry while another upload ran.
+      if (!this.readEntries(storage, Date.now()).some(matches)) continue;
+      const removeEntry = () => this.removeEntrySync(storage, matches);
       const payload = base64ToUint8Array(entry.bytesBase64);
       if (!payload) {
-        this.removeEntrySync(storage, entry);
+        removeEntry();
         continue;
       }
 
@@ -87,20 +99,15 @@ export class UnloadSpillQueue {
       if (!ok) {
         break;
       }
-      this.removeEntrySync(storage, entry);
+      removeEntry();
       sent += 1;
     }
     return sent;
   }
 
-  private removeEntrySync(storage: Storage, target: QueuedOtlpEntry): void {
+  private removeEntrySync(storage: Storage, matches: (item: QueuedOtlpEntry) => boolean): void {
     const current = this.readEntries(storage, Date.now());
-    const idx = current.findIndex(
-      (item) =>
-        item.createdAtMs === target.createdAtMs &&
-        item.byteLength === target.byteLength &&
-        item.bytesBase64 === target.bytesBase64,
-    );
+    const idx = current.findIndex(matches);
     if (idx === -1) return;
     current.splice(idx, 1);
     try {

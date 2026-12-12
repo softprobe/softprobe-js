@@ -603,7 +603,10 @@ export class RecordSdk implements WebRecordController {
       this.batchIndex = batchIndex + 1;
     }
 
-    this.browserRuntime.flushUnloadSync((bytes) => this.unloadQueue.enqueueSync(bytes));
+    this.browserRuntime.flushUnloadSync(
+      (bytes) => this.unloadQueue.enqueueSync(bytes),
+      (bytes) => this.unloadQueue.discardSync(bytes),
+    );
   }
 
   private buildRecordingAttributes(
