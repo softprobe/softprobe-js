@@ -38,6 +38,61 @@ afterEach(() => {
 });
 
 describe("SoftprobeSessionTracer core path", () => {
+  it("captures the model transcript and a tool-only completion", async () => {
+    const { tracer, exporter, client } = await createTracer();
+    const sessionID = "travel-session";
+    tracer.traceUserMessage({
+      sessionID,
+      messageID: "request",
+      parts: [{ type: "text", text: "Search LHR to CDG" }],
+    });
+    tracer.rememberGenerationInput([{
+      info: { sessionID, role: "user" },
+      parts: [{ type: "text", text: "Search LHR to CDG" }],
+    }]);
+    tracer.rememberAssistantPart({
+      id: "tool-part",
+      type: "tool",
+      sessionID,
+      messageID: "response",
+      callID: "flight-search-call",
+      tool: "travel_search",
+      state: { input: { origin: "LHR", destination: "CDG" } },
+    });
+    const now = Date.now();
+    tracer.traceGeneration({
+      sessionID,
+      messageID: "response",
+      parentID: "request",
+      modelID: "fixture",
+      providerID: "fixture",
+      mode: "build",
+      created: now,
+      completed: now + 1,
+      finish: "tool-calls",
+      cost: 0,
+      tokens: { input: 22, output: 7, reasoning: 0, cache: { read: 0, write: 0 } },
+    });
+
+    await client.forceFlush();
+    const span = exporter.getFinishedSpans().find((item) => item.name === "opencode.generation")!;
+    expect(attr(span, "sp.input")).toContain("Search LHR to CDG");
+    expect(JSON.parse(String(attr(span, "sp.output")))).toEqual({
+      toolCalls: [{
+        id: "flight-search-call",
+        name: "travel_search",
+        arguments: { origin: "LHR", destination: "CDG" },
+        index: 0,
+      }],
+    });
+    expect(span.events.map((event) => event.name)).toEqual(expect.arrayContaining([
+      "gen_ai.content.prompt",
+      "gen_ai.content.completion",
+    ]));
+    tracer.finalizeSessionTracing();
+    await client.shutdown();
+  });
+
   it("emits agent → generation → tool topology with full payloads", async () => {
     const { tracer, exporter, client } = await createTracer();
     const sessionID = "sess-opencode-1";

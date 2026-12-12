@@ -177,6 +177,7 @@ export class SoftprobeSessionTracer {
   private readonly latestTurnBySession = new Map<string, TurnObservation>();
   private readonly activeTools = new Map<string, ToolObservation>();
   private readonly activeGenerations = new Map<string, ActiveGenerationStep>();
+  private readonly generationInputs = new Map<string, JsonValue>();
   private readonly generationParents = new Map<string, Generation>();
 
   constructor(
@@ -205,6 +206,7 @@ export class SoftprobeSessionTracer {
       this.pendingReasoningByMessageId.clear();
       this.generationByMessageId.clear();
       this.generationParents.clear();
+      this.generationInputs.clear();
       this.turnByMessageId.clear();
       this.latestTurnBySession.clear();
       this.messageSession.clear();
@@ -213,6 +215,7 @@ export class SoftprobeSessionTracer {
 
     this.abortedSessions.delete(sessionID);
     this.generationParents.delete(sessionID);
+    this.generationInputs.delete(sessionID);
     this.latestTurnBySession.delete(sessionID);
     for (const [messageID, turn] of this.turnByMessageId) {
       if (turn.sessionID === sessionID) this.turnByMessageId.delete(messageID);
@@ -638,6 +641,33 @@ export class SoftprobeSessionTracer {
     this.generationParents.set(input.sessionID, generation);
   }
 
+  rememberGenerationInput(messages: Array<{
+    info: { sessionID: string; role: string };
+    parts: Array<Pick<MessagePart, "type" | "id" | "text" | "callID" | "tool" | "state">>;
+  }>): void {
+    const sessionID = messages.at(-1)?.info.sessionID;
+    if (!sessionID || messages.some((message) => message.info.sessionID !== sessionID)) return;
+    const inputs: JsonValue[] = messages.map(({ info, parts }) => ({
+      role: info.role,
+      parts: parts.flatMap<JsonValue>((part) => {
+        if (part.type === "text" || part.type === "reasoning") {
+          return [{ type: part.type, text: part.text ?? "" }];
+        }
+        if (part.type === "tool" && part.tool) {
+          return [{
+            type: part.type,
+            tool: part.tool,
+            id: part.callID ?? part.id ?? "",
+            arguments: asJson(part.state?.input ?? {}),
+            ...(part.state?.output !== undefined ? { result: part.state.output } : {}),
+          }];
+        }
+        return [];
+      }),
+    })).filter((message) => message.parts.length > 0);
+    this.generationInputs.set(sessionID, inputs);
+  }
+
   rememberAssistantPart(part: MessagePart): void {
     if (!part.id || !part.messageID) return;
     if (part.sessionID) this.messageSession.set(part.messageID, part.sessionID);
@@ -658,9 +688,9 @@ export class SoftprobeSessionTracer {
     return Array.from(this.assistantParts.get(messageID)?.values() ?? [])
       .filter((part) => part.type === "tool" && part.tool)
       .map((part, index) => ({
-        id: part.id,
+        id: part.callID ?? part.id ?? "",
         name: part.tool!,
-        arguments: {},
+        arguments: asJson(part.state?.input ?? {}),
         index,
       }));
   }
@@ -695,12 +725,19 @@ export class SoftprobeSessionTracer {
     this.messageSession.set(input.messageID, input.sessionID);
 
     const text = this.getAssistantText(input.messageID);
-    const output = text ? ({ text } satisfies JsonValue) : undefined;
     const turn = this.getTurn(input.sessionID, input.parentID);
     const toolCalls = this.getAssistantToolCalls(input.messageID);
+    const modelInput = this.generationInputs.get(input.sessionID);
+    this.generationInputs.delete(input.sessionID);
+    const output = text || toolCalls.length
+      ? ({
+          ...(text ? { text } : {}),
+          ...(toolCalls.length ? { toolCalls } : {}),
+        } satisfies JsonValue)
+      : undefined;
 
-    if (input.mode !== "compaction" && turn && output) {
-      turn.observation.update({ output });
+    if (input.mode !== "compaction" && turn && text) {
+      turn.observation.update({ output: { text } });
     }
 
     const totalTokens =
@@ -719,6 +756,8 @@ export class SoftprobeSessionTracer {
         },
         cost: { total: input.cost },
         finishReasons: input.finish ? [input.finish] : undefined,
+        input: modelInput,
+        promptEvent: modelInput,
         output,
         completionEvent: output,
       });
@@ -763,6 +802,8 @@ export class SoftprobeSessionTracer {
         totalTokens,
       },
       cost: { total: input.cost },
+      input: modelInput,
+      promptEvent: modelInput,
       output,
       completionEvent: output,
       metadata: {
