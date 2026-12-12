@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { SoftprobeClient } from "@softprobe/tracing";
-import softprobePi from "../src/index.js";
+import softprobePi, { withPiExtensionToolContext } from "../src/index.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -23,13 +23,18 @@ describe("Pi session tracing", () => {
     const handlers = new Map<string, Function>();
     softprobePi({ on: (name: string, callback: Function) => handlers.set(name, callback), getAllTools: () => [{ name: "bash", sourceInfo: { source: "builtin" } }] } as never);
     const send = (name: string, event: object = {}, context: object = {}) => handlers.get(name)!(event, context);
-    send("session_start", {}, { sessionManager: { getSessionId: () => "pi-session-1" } });
+    const sessionManager = { getSessionId: () => "pi-session-1" } as Parameters<typeof withPiExtensionToolContext>[0];
+    send("session_start", {}, { sessionManager });
     send("before_agent_start", { messageType: "user", prompt: "say hello" });
     send("turn_start", { timestamp: Date.now() }, { model: { id: "test-model", provider: "test" } });
     send("context_with_system", { messages: [{ role: "user", content: "say hello" }] });
     send("message_end", { message: { role: "assistant", content: [{ type: "text", text: "hello" }], model: "test-model", provider: "test", usage: { input: 2, output: 3, totalTokens: 5, cost: { input: 0, output: 0, total: 0 } }, stopReason: "toolUse" } });
     send("tool_execution_start", { toolCallId: "a", toolName: "bash", args: { command: "echo hello" } });
     send("tool_execution_start", { toolCallId: "b", toolName: "read", args: { path: "hello.txt" } });
+    const outbound = new Map(["a", "b"].map(callId => [
+      callId, withPiExtensionToolContext(sessionManager, callId, inject => inject({ tracestate: "vendor=retained" })),
+    ]));
+    expect(withPiExtensionToolContext({ ...sessionManager }, "a", inject => inject())).toEqual({});
     send("tool_execution_end", { toolCallId: "b", result: "read result", isError: false });
     send("tool_execution_end", { toolCallId: "a", result: "hello", isError: false });
     send("tool_execution_end", { toolCallId: "missing", toolName: "unknown", result: "unknown tool", isError: true });
@@ -50,10 +55,20 @@ describe("Pi session tracing", () => {
       expect(tool.parentSpanId).toBe(generation.spanContext().spanId);
       expect(tool.attributes["sp.session.id"]).toBe("pi-session-1");
       expect(tool.attributes["sp.output"]).toBeDefined();
+      const headers = outbound.get(String(tool.attributes["gen_ai.tool.call.id"]));
+      if (headers) {
+        const { traceId, spanId } = tool.spanContext();
+        expect(headers).toMatchObject({
+          traceparent: `00-${traceId}-${spanId}-01`,
+          tracestate: `sp=tid:${traceId};sid:${spanId},vendor=retained`,
+          baggage: "sp.session.id=pi-session-1",
+        });
+      }
     }
     const failedTool = spans.find(span => span.attributes["gen_ai.tool.call.id"] === "missing");
     expect(failedTool?.status.code).toBe(2);
     expect(failedTool?.attributes["sp.tool.status"]).toBe("error");
+    expect(withPiExtensionToolContext(sessionManager, "a", inject => inject())).toEqual({});
     await send("session_shutdown");
   });
 });
