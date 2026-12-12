@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/e2e-sdk, feat/application-session-capture-sdk]
+    branches: [main, feat/rc, feat/e2e-sdk, feat/application-session-capture-sdk]
 
 jobs:
   build-test:

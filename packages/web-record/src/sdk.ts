@@ -48,6 +48,26 @@ type Compressible = eventWithTime & {
   eventIndex?: number;
 };
 
+function sameOriginGateway(options: WebRecordInitOptions): string | undefined {
+  const endpoint = asNonEmptyString(options.otlp?.tracesEndpoint) ??
+    asNonEmptyString(options.otlpEndpoint);
+  if (!endpoint || typeof location === "undefined") return undefined;
+  try {
+    const url = new URL(endpoint, location.href);
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === location.origin &&
+      !url.username &&
+      !url.password
+    ) {
+      return url.href;
+    }
+  } catch {
+    // Leave invalid endpoints to the existing config validation.
+  }
+  return undefined;
+}
+
 export class RecordSdk implements WebRecordController {
   readonly enabled: boolean;
   private _sessionId: string;
@@ -100,10 +120,20 @@ export class RecordSdk implements WebRecordController {
   };
 
   private readonly onVisibilityChange = (): void => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
       this.flushOnUnloadSync();
+    } else if (document.visibilityState === "visible") {
+      this.drainUnloadQueue();
     }
   };
+
+  private drainUnloadQueue(): void {
+    const runtime = this.browserRuntime;
+    if (runtime && !this.exportDisabled) {
+      void this.unloadQueue.drain((bytes) => runtime.sendSerializedBytes(bytes));
+    }
+  }
 
   private constructor(
     options: WebRecordInitOptions & {
@@ -190,11 +220,7 @@ export class RecordSdk implements WebRecordController {
       void this.collectSystemInfo().then((info) => {
         if (!this.systemInfo) this.systemInfo = info;
       });
-      if (this.browserRuntime) {
-        void this.unloadQueue.drain((bytes) =>
-          this.browserRuntime!.sendSerializedBytes(bytes),
-        );
-      }
+      this.drainUnloadQueue();
       if (typeof window !== "undefined") {
         if (activeWindowPageHide) {
           window.removeEventListener("pagehide", activeWindowPageHide);
@@ -225,17 +251,18 @@ export class RecordSdk implements WebRecordController {
 
   static init(options: WebRecordInitOptions = {} as WebRecordInitOptions): WebRecordController {
     const softDisable = options.softDisable !== false;
+    const gatewayEndpoint = sameOriginGateway(options);
     try {
       const resolved = resolveSoftprobeConfigFromObject({
         ingestionKey: options.ingestionKey,
-        otlp: options.otlp,
+        otlp: gatewayEndpoint ? { ...options.otlp, tracesEndpoint: gatewayEndpoint } : options.otlp,
         otlpEndpoint: options.otlpEndpoint,
         resourceAttributes: options.resourceAttributes,
         environment: options.environment,
         userId: options.userId,
         serviceName: options.serviceName ?? "softprobe-web",
         agentName: options.agentName,
-      });
+      }, { allowMissingIngestionKey: gatewayEndpoint !== undefined });
       return new RecordSdk({
         ...options,
         ingestionKey: resolved.ingestionKey,
@@ -597,7 +624,10 @@ export class RecordSdk implements WebRecordController {
       this.batchIndex = batchIndex + 1;
     }
 
-    this.browserRuntime.flushUnloadSync((bytes) => this.unloadQueue.enqueueSync(bytes));
+    this.browserRuntime.flushUnloadSync(
+      (bytes) => this.unloadQueue.enqueueSync(bytes),
+      (bytes) => this.unloadQueue.discardSync(bytes),
+    );
   }
 
   private buildRecordingAttributes(

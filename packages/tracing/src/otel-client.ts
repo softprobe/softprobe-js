@@ -5,7 +5,7 @@ import { toolSpanAttributes } from "./tools.js";
 import type { SoftprobeClient } from "./client.js";
 
 /** Use the application's OTel provider. The application owns export and shutdown. */
-export function createOpenTelemetryTraceClient(): Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool"> {
+export function createOpenTelemetryTraceClient(): Pick<SoftprobeClient, "startAgent" | "startEvent" | "startGeneration" | "startTool"> {
   const runtime: ObservationRuntime = {
     tracer: trace.getTracer("@softprobe/pi"),
     redactKeys: defaultRedactKeys(),
@@ -13,6 +13,9 @@ export function createOpenTelemetryTraceClient(): Pick<SoftprobeClient, "startAg
   return {
     startAgent(options) {
       return startObservationSpan(runtime, { ...options, asType: "agent" });
+    },
+    startEvent(options) {
+      return startObservationSpan(runtime, { ...options, asType: "event" });
     },
     startGeneration(options) {
       return startGenerationSpan(runtime, { ...options, asType: "generation" });

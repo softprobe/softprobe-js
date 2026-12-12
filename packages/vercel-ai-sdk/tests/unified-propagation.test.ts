@@ -66,6 +66,48 @@ describe("vercel-ai-sdk outbound propagation non-overwrite & baggage/replay pass
     resetGlobalOtel();
   });
 
+  it("uses the active Vercel tool span as the outbound parent inside an inbound browser request", async () => {
+    context.setGlobalContextManager(new TestAlsContextManager());
+    const exporter = new InMemorySpanExporter();
+    const telemetry = initVercelAiTelemetry({
+      ingestionKey: "spk_test_vercel_tool",
+      spanExporter: exporter,
+      useSimpleProcessor: true,
+    });
+    let downstreamParent: string | undefined;
+    const downstream = http.createServer((req, res) => {
+      downstreamParent = req.headers.traceparent;
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) => downstream.listen(0, "127.0.0.1", resolve));
+    const address = downstream.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const browserTraceId = "0123456789abcdef0123456789abcdef";
+    const browserParent = `00-${browserTraceId}-0123456789abcdef-01`;
+    try {
+      await withExtractedHeaders({ traceparent: browserParent }, async () => {
+        const tool = telemetry.tracer!.startSpan("execute_tool travel_search");
+        try {
+          const toolContext = trace.setSpan(context.active(), tool);
+          await context.with(toolContext, () => telemetry.executeTool({
+            callId: "turn",
+            toolCallId: "search",
+            execute: async () => {
+              const response = await fetch(`http://127.0.0.1:${port}/api/flights/search`);
+              await response.text();
+            },
+          }));
+          expect(downstreamParent).toBe(`00-${browserTraceId}-${tool.spanContext().spanId}-01`);
+        } finally {
+          tool.end();
+        }
+      });
+    } finally {
+      await new Promise<void>((resolve) => downstream.close(() => resolve()));
+      await telemetry.shutdown();
+    }
+  });
+
   it("fetch and http.request (object + flat string[] + Request bodyless/stream) preserve existing traceparent without mutating reusable Request objects", async () => {
     resetGlobalOtel();
     const received: Array<{

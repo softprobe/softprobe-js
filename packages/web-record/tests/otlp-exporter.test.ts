@@ -34,12 +34,28 @@ function makeSpan(name: string, bodySizeBytes = 0): ReadableSpan {
   } as unknown as ReadableSpan;
 }
 
+const sameOriginCollector = () => new URL("/v1/traces", globalThis.location.origin).href;
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("BrowserOtlpProtoSpanExporter unload path", () => {
+  it.each([
+    [undefined, null],
+    ["spk_browser_test", "Bearer spk_browser_test"],
+  ])("sends the expected Authorization header for proxy and direct export", async (ingestionKey, authorization) => {
+    const fetchApi = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchApi);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: sameOriginCollector(), ingestionKey });
+
+    const result = await new Promise((resolve) => exporter.export([makeSpan("POST")], resolve));
+    expect(result).toMatchObject({ code: ExportResultCode.SUCCESS });
+    expect(fetchApi).toHaveBeenCalledOnce();
+    expect(new Headers(fetchApi.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(authorization);
+  });
+
   it("sends small trace spans with keepalive=true while spilling oversized recording spans", async () => {
     const fetchCalls: Array<{ keepalive: boolean | undefined; byteLength: number }> = [];
     vi.stubGlobal(
@@ -52,7 +68,7 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     );
 
     const exporter = new BrowserOtlpProtoSpanExporter({
-      url: "https://collector.example.test/v1/traces",
+      url: sameOriginCollector(),
       ingestionKey: "spk_test",
     });
 
@@ -87,7 +103,7 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     );
 
     const exporter = new BrowserOtlpProtoSpanExporter({
-      url: "https://collector.example.test/v1/traces",
+      url: sameOriginCollector(),
       ingestionKey: "spk_test",
     });
 
@@ -116,7 +132,7 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const exporter = new BrowserOtlpProtoSpanExporter({
-      url: "https://collector.example.test/v1/traces",
+      url: sameOriginCollector(),
       ingestionKey: "spk_test",
     });
 
@@ -133,5 +149,63 @@ describe("BrowserOtlpProtoSpanExporter unload path", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1]?.[1]?.keepalive).toBe(false);
     expect(ExportResultCode.SUCCESS).toBe(0);
+  });
+
+  it("persists pending cross-origin spans at navigation even after a successful upload", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
+      new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: "https://collector.example.test/v1/traces" });
+    const spilled: Uint8Array[] = [];
+    const spill = (bytes: Uint8Array): boolean => {
+      spilled.push(bytes);
+      return true;
+    };
+
+    exporter.exportUnloadSync([makeSpan("POST", 512)], spill);
+    expect(spilled).toHaveLength(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect(await exporter.sendSerialized(spilled[0]!)).toBe(true);
+    exporter.exportUnloadSync([makeSpan("POST", 512)], spill);
+    await exporter.forceFlush();
+    expect(spilled).toHaveLength(2);
+    expect(fetchMock.mock.calls.map(([, options]) => options?.keepalive)).toEqual([false]);
+  });
+
+  it("discards the saved bytes when the original export is acknowledged during navigation", async () => {
+    let finishUpload: (response: Response) => void = () => undefined;
+    const upload = new Promise<Response>(resolve => { finishUpload = resolve; });
+    const fetchMock = vi.fn(() => upload);
+    vi.stubGlobal("fetch", fetchMock);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: "https://collector.example.test/v1/traces" });
+    const spill = vi.fn((_bytes: Uint8Array) => true);
+    const discard = vi.fn();
+    const notify = vi.fn();
+    exporter.export([makeSpan("POST")], notify);
+    exporter.exportUnloadSync([], spill, discard);
+    exporter.exportUnloadSync([], spill, discard);
+    expect(spill).toHaveBeenCalledTimes(1);
+    expect(discard).not.toHaveBeenCalled();
+
+    finishUpload(new Response(null, { status: 200 }));
+    await exporter.forceFlush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({ code: ExportResultCode.SUCCESS });
+    expect(discard).toHaveBeenCalledOnce();
+    expect(discard.mock.calls[0]?.[0]).toBe(spill.mock.calls[0]?.[0]);
+  });
+
+  it("attempts a keepalive upload when session storage cannot buffer a cold cross-origin batch", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) =>
+      new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const exporter = new BrowserOtlpProtoSpanExporter({ url: "https://collector.example.test/v1/traces" });
+    const spill = vi.fn(() => false);
+
+    exporter.exportUnloadSync([makeSpan("POST", 512)], spill);
+    await exporter.forceFlush();
+    expect(spill).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.keepalive).toBe(true);
   });
 });

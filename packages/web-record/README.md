@@ -10,6 +10,8 @@ npm install @softprobe/web-record
 
 The package includes the OpenTelemetry browser SDK, its Fetch and XHR instrumentations, and the OTLP exporter as dependencies. Import `RecordSdk` from `@softprobe/web-record`. Your app does not need to import or configure OpenTelemetry.
 
+On a fast navigation, the SDK saves queued telemetry and unacknowledged exports for a cross-origin collector in session storage. The next same-origin page in the same tab sends the saved telemetry. A page that becomes visible again also attempts delivery.
+
 ## Start capture
 
 Initialize the SDK once in your browser entrypoint:
@@ -46,6 +48,18 @@ With only `ingestionKey`, `RecordSdk.init()` enables these defaults:
 - Adopts application session IDs automatically from `sessionStorage`, `/sessions/:id` request paths, or `/sessions` JSON responses when `sessionId` is omitted.
 
 Replace `<Ingestion Key>` with the workspace's ingest-only key (`spk_...`). Browser code cannot read server environment variables; pass `otlp` and `resourceAttributes` directly to `RecordSdk.init` or provide JSON in `data-softprobe-options`. The key is visible in browser code, so never use a user password, cookie, or account token.
+
+## Send capture through a same-origin gateway
+
+When your site has a same-origin OTLP proxy, configure the browser with its traces endpoint. The proxy forwards OTLP to Blackbox with the workspace ingestion key held on the server.
+
+```ts
+RecordSdk.init({
+  otlp: { tracesEndpoint: "/telemetry/v1/traces" },
+});
+```
+
+Direct export to a different origin uses a workspace ingestion key.
 
 ## Optional route filtering and custom redaction
 

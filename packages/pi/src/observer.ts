@@ -1,14 +1,55 @@
 import type { AgentEvent, StreamFn } from "@earendil-works/pi-agent-core";
+import { context, createTraceState, trace } from "@opentelemetry/api";
 import {
-  recordToolCalls, recordToolDefinitions, toolResultEventPayload,
+  injectTraceHeaders, recordToolCalls, recordToolDefinitions,
+  setSessionBaggage, toolResultEventPayload,
   type Generation, type JsonValue, type Observation, type SoftprobeClient,
 } from "@softprobe/tracing";
+
+type Headers = Record<string, string>;
+export type PiToolRequest<T> = (injectHeaders: (headers?: Headers) => Headers) => T;
+
+export function withToolSpan<T>(
+  tool: Observation | undefined,
+  sessionId: string | undefined,
+  send: PiToolRequest<T>,
+): T {
+  const spanContext = tool?.otelSpan.spanContext();
+  if (!spanContext || !trace.isSpanContextValid(spanContext)) return send(headers => ({ ...headers }));
+  const toolContext = setSessionBaggage(trace.setSpanContext(context.active(), spanContext), sessionId);
+  const injectHeaders = (headers?: Headers) => injectTraceHeaders(headers, toolContext);
+  const requestContext = trace.setSpanContext(toolContext, {
+    ...spanContext,
+    traceState: createTraceState(injectHeaders().tracestate),
+  });
+  return context.with(requestContext, send, undefined, injectHeaders);
+}
+
+export type PiTraceClient = Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">
+  & Partial<Pick<SoftprobeClient, "startEvent">>;
+
+export function recordPiReasoning(
+  client: Pick<PiTraceClient, "startEvent">,
+  generation: Generation,
+  sessionId: string,
+  content: ReadonlyArray<{ type: string; thinking?: string }>,
+): void {
+  for (const part of content) {
+    if (part.type !== "thinking" || !part.thinking?.trim()) continue;
+    client.startEvent?.({
+      name: "pi.generation.reasoning",
+      parent: generation,
+      sessionId,
+      output: { text: part.thinking },
+    }).end();
+  }
+}
 
 function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? null));
 }
 
-export function createPiObserver(options: { client: Pick<SoftprobeClient, "startAgent" | "startGeneration" | "startTool">; sessionId: string }) {
+export function createPiObserver(options: { client: PiTraceClient; sessionId: string }) {
   let root: Observation | undefined;
   let generation: Generation | undefined;
   let output: JsonValue = null;
@@ -55,6 +96,7 @@ export function createPiObserver(options: { client: Pick<SoftprobeClient, "start
                 cost: { input: message.usage.cost.input, output: message.usage.cost.output, total: message.usage.cost.total },
                 finishReasons: [message.stopReason], ...(error ? { statusMessage: error } : {}) });
               recordToolCalls(generation, message.content.filter(part => part.type === "toolCall"));
+              recordPiReasoning(options.client, generation, options.sessionId, message.content);
               generation.end();
             }
           }
@@ -81,6 +123,10 @@ export function createPiObserver(options: { client: Pick<SoftprobeClient, "start
     });
   }
 
+  function withToolContext<T>(toolCallId: string, send: PiToolRequest<T>): T {
+    return withToolSpan(tools.get(toolCallId), options.sessionId, send);
+  }
+
   function close(): void {
     safe(() => {
       for (const tool of tools.values()) tool.end({ statusMessage: "Agent ended before tool completion" });
@@ -92,5 +138,5 @@ export function createPiObserver(options: { client: Pick<SoftprobeClient, "start
     });
   }
 
-  return { beforeStream, onEvent, close };
+  return { beforeStream, onEvent, withToolContext, close };
 }

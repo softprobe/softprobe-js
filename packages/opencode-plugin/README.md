@@ -3,8 +3,10 @@
 OpenCode plugin that maps coding-agent sessions to Softprobe OTLP observations
 (`agent` → `generation` → `tool`) using [`@softprobe/tracing`](../tracing).
 
-Full message and tool payloads are always captured so sessions can be evaluated
-and used to improve agents.
+The plugin captures the textual conversation supplied by OpenCode, model
+completions, and tool arguments and results. It records the host transcript
+exposed by the message hook. Providers can add their own system text or rewrite
+requests before sending them.
 
 ## Install
 
@@ -23,6 +25,23 @@ Enable OpenTelemetry and add the plugin in `opencode.json` / `opencode.jsonc`:
 ```
 
 Restart OpenCode after changing the config.
+
+For OpenCode V2, put the candidate package in the `plugins` array. The V2 setup uses OpenCode's public tool and session hooks. Pass the tool's `context` to `injectOpenCodeToolHeaders` when the tool calls your REST service.
+
+```ts
+import { injectOpenCodeToolHeaders } from "@softprobe/opencode-plugin";
+
+async function execute(input, context) {
+  const response = await fetch(new URL("/api/flights/search", travelApiUrl), {
+    method: "POST",
+    headers: injectOpenCodeToolHeaders(context, { "content-type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  return { content: await response.text() };
+}
+```
+
+The helper links the request to the active tool span. It uses the call ID OpenCode V2 supplies to both the execution hook and your tool.
 
 ## Credentials
 
@@ -80,9 +99,10 @@ credentials when `SPCODE_MODE` is on (see softprobe-code
 ## What is traced
 
 - User turns (`opencode.turn` / `agent`) with prompt text
-- Model generations with completions, usage, and cost
-- Tool executions with arguments and results (`gen_ai.tool.*` / `sp.tool.*`)
-- Retries, reasoning, compaction events
+- Model generations with conversation input, text or tool-call completions, usage, and cost
+- Tool executions with arguments and results (`gen_ai.tool.*` / `sp.tool.*`) under the generation that requested them
+- Provider-visible reasoning under the generation that produced it
+- Retries and compaction events
 - Failed steps and session errors / aborts
 
 ### Sub-agent sessions

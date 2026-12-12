@@ -6,13 +6,48 @@ Install the package in Pi with `pi install npm:@softprobe/pi` after it is publis
 
 Pi's provider request hook is transport-dependent and can expose incremental requests. The extension records Pi's observed request and final assistant message, not guaranteed raw HTTP bytes. It captures tool arguments and results. Structured fields with sensitive key names are redacted by the tracing SDK; secrets embedded in free text are not guaranteed to be removed.
 
-The extension records a response ID and response model when Pi supplies them. A failed tool execution is marked with Blackbox tool status `error`. Reasoning is recorded when Pi includes thinking blocks in an assistant message. Providers can omit these fields.
+The extension records a response ID and response model when Pi supplies them. A failed tool execution is marked with Blackbox tool status `error`. When Pi returns a visible thinking block, the integration records a reasoning observation under its generation. Providers can omit these fields.
+
+For a coding-agent tool, pass the session manager and call ID from Pi's `execute` handler to `withPiExtensionToolContext`. The same helper works when you embed the coding-agent extension.
+
+```ts
+import { withPiExtensionToolContext } from "@softprobe/pi";
+
+async function execute(toolCallId, input, signal, _onUpdate, ctx) {
+  return withPiExtensionToolContext(ctx.sessionManager, toolCallId, injectHeaders =>
+    fetch(new URL("/api/flights/search", travelApiUrl), {
+      method: "POST",
+      headers: injectHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(input),
+      signal,
+    }),
+  );
+}
+```
 
 ## Embedded Pi agent core
 
 For an application using `@earendil-works/pi-agent-core` 0.80.10 directly, install `@softprobe/pi` and `@softprobe/tracing`, then import `attachPiAgent` from `@softprobe/pi/core`. Attach it to an idle `Agent` with a `SoftprobeClient` and the application's stable conversation ID before prompting. Detach after the agent is idle, then shut down the client when the application no longer needs it. The core adapter records model context, responses, and tool calls; it does not require the Pi coding-agent extension.
 
 Generation duration ends when the model response completes; tool execution is measured separately. Token and cost values come from Pi, and costs depend on the configured model rates.
+
+When an `Agent` tool calls your REST service, pass the call ID from Pi's `execute` callback to `withPiToolContext` from `@softprobe/pi/core`. Run the outbound request inside its callback. A client instrumented by OpenTelemetry propagates the current context. For an uninstrumented client, use the callback's `injectHeaders` function.
+
+```ts
+import { withPiToolContext } from "@softprobe/pi/core";
+
+async function searchFlights(toolCallId: string, input: object) {
+  return withPiToolContext(agent, toolCallId, injectHeaders =>
+    fetch(new URL("/api/flights/search", travelApiUrl), {
+      method: "POST",
+      headers: injectHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(input),
+    }),
+  );
+}
+```
+
+With the OpenTelemetry preload that instruments `fetch`, supply the content type directly. The HTTP instrumenter then propagates the tool context once. Call the helper while Pi is executing the tool. If there is no matching active tool, the callback runs with its headers unchanged.
 
 ## Zero-code Pi agent core tracing
 

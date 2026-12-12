@@ -3,12 +3,16 @@ import http from "node:http";
 import https from "node:https";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import {
+  ROOT_CONTEXT,
   context as otelContext,
   diag as otelDiag,
   propagation as otelPropagation,
+  trace as otelTrace,
   type Attributes,
   type Context,
   type Span,
+  type SpanContext,
+  type TimeInput,
   type Tracer,
 } from "@opentelemetry/api";
 import {
@@ -27,6 +31,7 @@ import {
   mergeBaggageHeaderValues,
   withAttributes,
   withExtractedHeaders,
+  withSoftprobeSpan,
   type JsonValue,
   type SoftprobeClientOptions,
   type SpanAttributeRedactor,
@@ -1089,6 +1094,8 @@ type ReadableAiSpanLike = {
   readonly events?: readonly ReadableAiSpanEventLike[];
   readonly instrumentationLibrary?: { readonly name?: string };
   readonly instrumentationScope?: { readonly name?: string };
+  readonly endTime?: TimeInput;
+  spanContext?(): SpanContext;
 };
 
 function isVercelAiSpan(span: ReadableAiSpanLike): boolean {
@@ -1156,10 +1163,49 @@ function inferVercelAiSpanType(
   return "span";
 }
 
+const emittedReasoning = new WeakSet<ReadableAiSpanLike>();
+
+function visibleReasoningParts(attrs: Record<string, unknown>): string[] {
+  const output = attrs["gen_ai.output.messages"];
+  const visible: string[] = [];
+  if (typeof output === "string") {
+    try {
+      const messages: unknown = JSON.parse(output);
+      if (Array.isArray(messages)) {
+        for (const message of messages) {
+          if (
+            !isPlainObject(message) ||
+            message.role !== "assistant" ||
+            !Array.isArray(message.parts)
+          ) continue;
+          for (const part of message.parts) {
+            if (
+              isPlainObject(part) &&
+              part.type === "reasoning" &&
+              typeof part.content === "string" &&
+              part.content.trim()
+            ) {
+              visible.push(part.content);
+            }
+          }
+        }
+      }
+    } catch {
+      // Older providers can report the reasoning text in the legacy attribute.
+    }
+  }
+  if (visible.length) return visible;
+  const legacy = attrs["ai.response.reasoning"];
+  return typeof legacy === "string" && legacy.trim() ? [legacy] : [];
+}
+
 export class SoftprobeVercelAiSpanProcessor implements OtelSpanProcessor {
   private readonly redactor: SpanAttributeRedactor;
 
-  constructor(options: SoftprobeVercelAiSpanProcessorOptions = {}) {
+  constructor(
+    options: SoftprobeVercelAiSpanProcessorOptions = {},
+    private readonly getTracer = () => otelTrace.getTracer("softprobe.vercel-ai"),
+  ) {
     const redactKeys =
       options.redactKeys !== undefined
         ? [...options.redactKeys]
@@ -1254,6 +1300,36 @@ export class SoftprobeVercelAiSpanProcessor implements OtelSpanProcessor {
       }
     }
     this.redactor.redactSpan(span);
+    const attrs = span.attributes;
+    if (!attrs || emittedReasoning.has(span)) return;
+    const spanType = inferVercelAiSpanType(span.name ?? "", attrs);
+    if (observationTypeFor(spanType) !== "generation") return;
+    const parent = span.spanContext?.();
+    if (!parent || !otelTrace.isSpanContextValid(parent)) return;
+    const parts = visibleReasoningParts(attrs);
+    if (!parts.length) return;
+
+    emittedReasoning.add(span);
+    const parentContext = otelTrace.setSpanContext(ROOT_CONTEXT, parent);
+    const { sessionId, userId } = extractRecordIdentity(attrs);
+    const identity = {
+      "session.id": sessionId,
+      "sp.session.id": sessionId,
+      "gen_ai.conversation.id": sessionId,
+      "user.id": userId,
+      "sp.user.id": userId,
+    };
+    const tracer = this.getTracer();
+    for (const text of parts) {
+      tracer.startSpan("vercel-ai.generation.reasoning", {
+        attributes: {
+          ...identity,
+          "sp.observation.type": "reasoning",
+          "sp.output": safeSerialize(this.redactor.redactValue({ text })),
+        },
+        startTime: span.endTime,
+      }, parentContext).end(span.endTime);
+    }
   }
 
   forceFlush(): Promise<void> {
@@ -1273,7 +1349,8 @@ function resolveDefaultClient(
   try {
     const serviceName = options.serviceName?.trim();
     const agentName = options.agentName?.trim();
-    return SoftprobeClient.fromEnv({
+    let client: SoftprobeClient | undefined;
+    client = SoftprobeClient.fromEnv({
       ...(options.ingestionKey !== undefined
         ? { ingestionKey: options.ingestionKey }
         : {}),
@@ -1298,11 +1375,13 @@ function resolveDefaultClient(
         : {}),
       ...(redactKeys !== undefined ? { redactKeys: [...redactKeys] } : {}),
       spanProcessors: [
-        new SoftprobeVercelAiSpanProcessor({
-          redactKeys: redactKeys !== undefined ? [...redactKeys] : undefined,
-        }),
+        new SoftprobeVercelAiSpanProcessor(
+          { redactKeys },
+          () => client?.tracer ?? otelTrace.getTracer("softprobe.vercel-ai"),
+        ),
       ],
     });
+    return client;
   } catch {
     return undefined;
   }
@@ -1426,7 +1505,17 @@ export class SoftprobeVercelAiSdkIntegration {
     toolCallId: string;
     execute: () => PromiseLike<T>;
   }): PromiseLike<T> {
-    return this.delegate.executeTool(params) as PromiseLike<T>;
+    return this.delegate.executeTool({
+      ...params,
+      execute: () => {
+        const activeTool = otelTrace.getActiveSpan();
+        // The delegate activates the tool span in OpenTelemetry's context.
+        // Mirror it into Softprobe's scope so outbound requests use that parent.
+        return activeTool && otelTrace.isSpanContextValid(activeTool.spanContext())
+          ? withSoftprobeSpan(activeTool, params.execute)
+          : params.execute();
+      },
+    }) as PromiseLike<T>;
   }
 
   executeLanguageModelCall<T>(params: {
