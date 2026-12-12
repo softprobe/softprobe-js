@@ -83,8 +83,9 @@ credentials when `SPCODE_MODE` is on (see softprobe-code
 
 - User turns (`opencode.turn` / `agent`) with prompt text
 - Model generations with conversation input, text or tool-call completions, usage, and cost
-- Tool executions with arguments and results (`gen_ai.tool.*` / `sp.tool.*`)
-- Retries, reasoning, compaction events
+- Tool executions with arguments and results (`gen_ai.tool.*` / `sp.tool.*`) under the generation that requested them
+- Provider-visible reasoning under the generation that produced it
+- Retries and compaction events
 - Failed steps and session errors / aborts
 
 ### Sub-agent sessions

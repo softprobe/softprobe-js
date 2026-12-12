@@ -38,6 +38,53 @@ afterEach(() => {
 });
 
 describe("SoftprobeSessionTracer core path", () => {
+  it("parents each tool and reasoning part to its own generation in one turn", async () => {
+    const { tracer, exporter, client } = await createTracer();
+    const sessionID = "travel-session";
+    const user = { type: "text" as const, text: "Search for a flight and book it" };
+    tracer.traceUserMessage({ sessionID, messageID: "request", parts: [user] });
+
+    for (const stage of ["search", "book"]) {
+      tracer.rememberGenerationInput([{ info: { sessionID, role: "user" }, parts: [user] }]);
+      const timestamp = Date.now();
+      const messageID = `message-${stage}`;
+      const callID = `call-${stage}`;
+      tracer.traceReasoningPart({
+        id: `reason-${stage}`, type: "reasoning", text: `Plan to ${stage}`,
+        sessionID, messageID, time: { end: timestamp },
+      });
+      tracer.traceToolStart({ sessionID, callID, tool: "travel", args: { stage } });
+      tracer.traceToolEnd({ sessionID, callID, tool: "travel", args: { stage }, title: stage, output: "complete" });
+      tracer.rememberAssistantPart({
+        id: `tool-${stage}`, type: "tool", sessionID, messageID, callID,
+        tool: "travel", state: { input: { stage } },
+      });
+      tracer.traceGeneration({
+        sessionID, messageID, parentID: "request", modelID: "fixture", providerID: "fixture",
+        mode: "build", created: timestamp, completed: timestamp + 1, finish: "tool-calls", cost: 0,
+        tokens: { input: 22, output: 7, reasoning: 0, cache: { read: 0, write: 0 } },
+      });
+    }
+
+    await client.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    const generations = spans.filter(span => span.name === "opencode.generation");
+    const tools = spans.filter(span => attr(span, "gen_ai.tool.call.id"));
+    const reasoning = spans.filter(span => span.name === "opencode.generation.reasoning");
+    expect(generations).toHaveLength(2);
+    expect(tools).toHaveLength(2);
+    expect(reasoning).toHaveLength(2);
+    for (const stage of ["search", "book"]) {
+      const generation = generations.find(span => attr(span, "sp.metadata.messageID") === `message-${stage}`)!;
+      const tool = tools.find(span => attr(span, "gen_ai.tool.call.id") === `call-${stage}`)!;
+      const thought = reasoning.find(span => attr(span, "sp.metadata.messageID") === `message-${stage}`)!;
+      expect(attr(generation, "sp.output")).toContain(`"id":"call-${stage}"`);
+      expect(tool.parentSpanId).toBe(generation.spanContext().spanId);
+      expect(thought.parentSpanId).toBe(generation.spanContext().spanId);
+    }
+    await tracer.shutdown();
+  });
+
   it("captures the model transcript and a tool-only completion", async () => {
     const { tracer, exporter, client } = await createTracer();
     const sessionID = "travel-session";

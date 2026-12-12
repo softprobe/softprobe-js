@@ -666,6 +666,7 @@ export class SoftprobeSessionTracer {
       }),
     })).filter((message) => message.parts.length > 0);
     this.generationInputs.set(sessionID, inputs);
+    this.ensureActiveGeneration(sessionID);
   }
 
   rememberAssistantPart(part: MessagePart): void {
@@ -968,14 +969,8 @@ export class SoftprobeSessionTracer {
     });
   }
 
-  /** Fallback when tools arrive before session.next.step.started. */
-  private ensureGenerationParent(sessionID: string): void {
-    if (
-      this.activeGenerations.has(sessionID) ||
-      this.generationParents.has(sessionID)
-    ) {
-      return;
-    }
+  private ensureActiveGeneration(sessionID: string): void {
+    if (this.activeGenerations.has(sessionID)) return;
     const turn = this.getTurn(sessionID);
     if (!turn) return;
 
@@ -998,7 +993,7 @@ export class SoftprobeSessionTracer {
    * but session.next.step.started never fired.
    */
   private toolParent(sessionID: string) {
-    this.ensureGenerationParent(sessionID);
+    if (!this.generationParent(sessionID)) this.ensureActiveGeneration(sessionID);
     return this.generationParent(sessionID);
   }
 
