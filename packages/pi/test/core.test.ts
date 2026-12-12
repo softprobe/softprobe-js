@@ -3,17 +3,27 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { SoftprobeClient } from "@softprobe/tracing";
-import { attachPiAgent } from "../src/core.js";
+import { attachPiAgent, withPiToolContext } from "../src/core.js";
 
 describe("Pi agent core 0.80.10", () => {
   it("exports a real agent run with transformed context, a tool, and the answer", async () => {
     const exporter = new InMemorySpanExporter();
     const client = new SoftprobeClient({ ingestionKey: "test", spanExporter: exporter, useSimpleProcessor: true, registerProvider: false });
     let calls = 0;
+    const headersByCallId = new Map<string, Record<string, string>>();
+    function recordOutboundHeaders(toolCallId: string) {
+      withPiToolContext(agent, toolCallId, injectHeaders => {
+        headersByCallId.set(toolCallId, injectHeaders({
+          "content-type": "application/json",
+          tracestate: "vendor=retained",
+          baggage: "tenant=travel",
+        }));
+      });
+    }
     const agent = new Agent({
       initialState: {
         model: { id: "fixture", name: "Fixture", api: "openai-completions", provider: "fixture", baseUrl: "http://localhost", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10000, maxTokens: 1000 }, systemPrompt: "system fixture",
-        tools: [{ name: "echo", label: "Echo", description: "Echo input", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, execute: async (_id, args) => { await new Promise(resolve => setTimeout(resolve, 30)); return { content: [{ type: "text", text: `result: ${args.text}` }], details: {} }; } }, { name: "fail", label: "Fail", description: "Fail safely", parameters: { type: "object", properties: {} }, execute: async () => { throw new Error("fixture tool failure"); } }],
+        tools: [{ name: "echo", label: "Echo", description: "Echo input", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, execute: async (id, args) => { recordOutboundHeaders(id); await new Promise(resolve => setTimeout(resolve, 30)); return { content: [{ type: "text", text: `result: ${args.text}` }], details: {} }; } }, { name: "fail", label: "Fail", description: "Fail safely", parameters: { type: "object", properties: {} }, execute: async (id) => { recordOutboundHeaders(id); throw new Error("fixture tool failure"); } }],
       },
       transformContext: async messages => [...messages, { role: "user", content: "transformed context", timestamp: Date.now() }],
       streamFn: (model) => {
@@ -82,6 +92,19 @@ describe("Pi agent core 0.80.10", () => {
     expect(attributes["sp.tool.call_count"]).toBe(2);
     const failedTool = spans.find(span => span.attributes["gen_ai.tool.call.id"] === "call-2")!;
     expect(failedTool.parentSpanId).toBe(generations[0].spanContext().spanId);
+    for (const [id, exportedTool] of [["call-1", tool], ["call-2", failedTool]] as const) {
+      const { traceId, spanId } = exportedTool.spanContext();
+      const headers = headersByCallId.get(id);
+      expect(headers).toMatchObject({
+        "content-type": "application/json",
+        traceparent: `00-${traceId}-${spanId}-01`,
+        tracestate: `sp=tid:${traceId};sid:${spanId},vendor=retained`,
+      });
+      expect(headers?.baggage?.split(",").sort()).toEqual(["sp.session.id=session-1", "tenant=travel"]);
+      expect(spans.filter(span => span.attributes["gen_ai.tool.call.id"] === id)).toHaveLength(1);
+      expect(withPiToolContext(agent, id, injectHeaders => injectHeaders({ "content-type": "application/json" })))
+        .toEqual({ "content-type": "application/json" });
+    }
     expect(failedTool.attributes["sp.tool.status"]).toBe("error");
     expect(failedTool.status.code).toBe(2);
     expect(JSON.stringify(failedTool.attributes["sp.output"])).toContain("fixture tool failure");

@@ -14,6 +14,24 @@ For an application using `@earendil-works/pi-agent-core` 0.80.10 directly, insta
 
 Generation duration ends when the model response completes; tool execution is measured separately. Token and cost values come from Pi, and costs depend on the configured model rates.
 
+When an `Agent` tool calls your REST service, pass the call ID from Pi's `execute` callback to `withPiToolContext` from `@softprobe/pi/core`. Run the outbound request inside its callback. A client instrumented by OpenTelemetry propagates the current context. For an uninstrumented client, use the callback's `injectHeaders` function.
+
+```ts
+import { withPiToolContext } from "@softprobe/pi/core";
+
+async function searchFlights(toolCallId: string, input: object) {
+  return withPiToolContext(agent, toolCallId, injectHeaders =>
+    fetch(new URL("/api/flights/search", travelApiUrl), {
+      method: "POST",
+      headers: injectHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(input),
+    }),
+  );
+}
+```
+
+With the OpenTelemetry preload that instruments `fetch`, supply the content type directly. The HTTP instrumenter then propagates the tool context once. Call the helper while Pi is executing the tool. If there is no matching active tool, the callback runs with its headers unchanged.
+
 ## Zero-code Pi agent core tracing
 
 For an unbundled Node.js application using Pi agent core 0.80.10, make `@softprobe/pi` and `@opentelemetry/auto-instrumentations-node` available to the Node.js process. Configure the OpenTelemetry exporter and load both registrations before your application:
