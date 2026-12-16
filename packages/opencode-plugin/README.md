@@ -43,6 +43,8 @@ async function execute(input, context) {
 
 The helper links the request to the active tool span. It uses the call ID OpenCode V2 supplies to both the execution hook and your tool.
 
+If your application embeds OpenCode V2, call `observeOpenCodeV2(context, client, { captureContent })` from the plugin setup and return the cleanup callback it provides. Set `captureContent` to `false` to export timing, usage, span relationships, and tool names while omitting prompts, replies, reasoning text, and tool payloads. Subagent work uses the root session ID and keeps the spawning tool as its parent.
+
 ## Credentials
 
 Create `opencode-softprobe.json` in the OpenCode / spcode global config directory:
