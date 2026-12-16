@@ -15,18 +15,24 @@ import { BoundedMap, BoundedSet } from "./bounded.js";
 import { loadSoftprobeCredentials } from "./config.js";
 import { inferToolKind } from "./tool-kind.js";
 
-type ToolSpan = { span: Observation; rootSessionId: string; name: string };
+type ToolSpan = { span: Observation; rootSessionId: string; name: string; finished: boolean };
 type ActiveTools = Map<string, Map<string, ToolSpan>>;
 type ChildDispatch = { rootSessionId: string; parentSpanContext: SpanContext };
 const toolsKey = Symbol.for("@softprobe/opencode-plugin/v2-tools");
 const runtime = globalThis as typeof globalThis & { [toolsKey]?: ActiveTools };
+const observedTypes = [
+  "session.step.started", "session.step.ended", "session.step.failed", "session.text.ended",
+  "session.reasoning.ended", "session.tool.progress", "session.execution.succeeded",
+  "session.execution.failed", "session.execution.interrupted",
+] as const;
+const observedTypeSet = new Set<string>(observedTypes);
 
 export function injectOpenCodeToolHeaders(
   tool: { sessionID: string; id: string },
   headers?: Record<string, string>,
 ): Record<string, string> {
   const activeTool = runtime[toolsKey]?.get(tool.sessionID)?.get(tool.id);
-  if (!activeTool) return { ...headers };
+  if (!activeTool || activeTool.finished) return { ...headers };
   const active = trace.setSpan(ROOT_CONTEXT, activeTool.span.otelSpan);
   return injectTraceHeaders(headers, setSessionBaggage(active, activeTool.rootSessionId));
 }
@@ -42,7 +48,6 @@ type Turn = {
   pending: StepInput[];
   steps: Map<string, Step>;
   tools: Map<string, ToolSpan>;
-  seenTools: Set<string>;
   output?: JsonValue;
 };
 
@@ -115,7 +120,9 @@ export async function observeOpenCodeV2(
   function finishTurn(
     sessionId: string, turn: Turn, output = turn.output, statusMessage?: string,
   ): void {
-    for (const { span } of turn.tools.values()) span.end({ statusMessage: "Session ended before tool completion" });
+    for (const tool of turn.tools.values()) {
+      if (!tool.finished) tool.span.end({ statusMessage: "Session ended before tool completion" });
+    }
     for (const step of turn.steps.values()) step.span.end({ statusMessage });
     observationFor(sessionId, turn).span.end({ output, statusMessage });
     turns.delete(sessionId);
@@ -133,7 +140,6 @@ export async function observeOpenCodeV2(
       pending: [],
       steps: new Map(),
       tools: new Map(),
-      seenTools: new Set(),
     };
     turns.set(event.sessionID, turn);
     activeTools.set(event.sessionID, turn.tools);
@@ -147,8 +153,7 @@ export async function observeOpenCodeV2(
   });
   await ctx.tool.hook("execute.before", event => {
     const turn = turns.get(event.sessionID);
-    if (!turn || turn.seenTools.has(event.id)) return;
-    turn.seenTools.add(event.id);
+    if (!turn || turn.tools.has(event.id)) return;
     const step = stepFor(turn, event.sessionID, event.messageID);
     const args = payload(event.input);
     const { rootSessionId } = observationFor(event.sessionID, turn);
@@ -162,33 +167,33 @@ export async function observeOpenCodeV2(
       parent: step.span,
       sessionId: rootSessionId,
     });
-    turn.tools.set(event.id, { span, rootSessionId, name: event.tool });
+    turn.tools.set(event.id, { span, rootSessionId, name: event.tool, finished: false });
   });
   await ctx.tool.hook("execute.after", event => {
-    const tools = turns.get(event.sessionID)?.tools;
-    const tool = tools?.get(event.id)?.span;
-    if (!tool) return;
+    const tool = turns.get(event.sessionID)?.tools.get(event.id);
+    if (!tool || tool.finished) return;
+    // Progress can reach the observer after the execution hook has settled the tool.
+    tool.finished = true;
     const output = payload(event.status === "completed" ? event.result : event.error);
     if (output !== undefined) {
-      tool.addContentEvent("gen_ai.tool.message", toolResultEventPayload({
+      tool.span.addContentEvent("gen_ai.tool.message", toolResultEventPayload({
         name: event.tool, toolCallId: event.id, content: output,
       }));
     }
-    tool.end({
+    tool.span.end({
       output,
       attributes: { "sp.tool.status": event.status === "completed" ? "ok" : "error" },
       ...(event.status === "error" ? { statusMessage: "Tool failed" } : {}),
     });
-    tools?.delete(event.id);
   });
 
   const read = async () => {
     for await (const event of ctx.event.subscribe({
       signal: events.signal,
-      types: ["session.step.started", "session.step.ended", "session.step.failed",
-        "session.text.ended", "session.reasoning.ended", "session.tool.progress", "session.execution.succeeded",
-        "session.execution.failed", "session.execution.interrupted"],
+      types: [...observedTypes],
     })) {
+      // Older promise adapters deliver every event regardless of the types option.
+      if (!observedTypeSet.has(event.type)) continue;
       const data = event.data;
       const turn = turns.get(data.sessionID);
       if (!turn) continue;
