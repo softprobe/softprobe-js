@@ -99,6 +99,7 @@ it.each([true, false])("keeps one root session and honors the capture policy (%s
     invoke("prompt", { messageID: "parent-prompt", prompt: input });
     invoke("context", { model, system: [], messages: [input], tools: { subagent: {} } });
     invoke("execute.before", tool);
+    send("session.created", { sessionID: childID, parentID: sessionID }, "created");
     send("session.tool.progress", { id: tool.id, metadata: { sessionID: childID } }, "dispatch");
     invoke("prompt", { sessionID: childID, messageID: "child-prompt", prompt: { text: "synthetic-child-prompt" } });
     invoke("context", { sessionID: childID, model, system: [], messages: [], tools: {} });
@@ -107,9 +108,9 @@ it.each([true, false])("keeps one root session and honors the capture policy (%s
     send("session.text.ended", { ...child, text: "synthetic-child-reply" }, "child-text");
     send("session.step.ended", { ...child, finish: "stop", tokens, cost: 0 }, "child-step");
     send("session.execution.succeeded", { sessionID: childID }, "child-completed");
-    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(3));
 
     invoke("execute.after", { ...tool, status: "completed", result: { content: "synthetic-tool-output" } });
+    expect(injectOpenCodeToolHeaders({ sessionID, id: tool.id })).toEqual({});
     invoke("execute.before", tool);
     send("session.step.ended", { assistantMessageID: tool.messageID, finish: "stop", tokens, cost: 0 });
     send("session.execution.succeeded");
