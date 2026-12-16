@@ -2,7 +2,7 @@
 
 TypeScript/Node SDKs for [Softprobe](https://softprobe.ai) LLM observability.
 
-This repository is part of the Softprobe Blackbox ecosystem alongside public sibling repositories [`softprobe/explorer`](https://github.com/softprobe/explorer) and [`softprobe/thelake`](https://github.com/softprobe/thelake). Language-neutral telemetry contracts live in [`softprobe/explorer`](https://github.com/softprobe/explorer).
+This repository is part of the Softprobe Blackbox ecosystem alongside public sibling repositories [`softprobe/blackbox`](https://github.com/softprobe/blackbox) and [`softprobe/thelake`](https://github.com/softprobe/thelake). Language-neutral telemetry contracts live in [Blackbox’s Explorer source](https://github.com/softprobe/blackbox/tree/main/explorer/contracts).
 
 ## Packages
 
