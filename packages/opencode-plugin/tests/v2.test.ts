@@ -3,7 +3,7 @@ import { SoftprobeClient } from "@softprobe/tracing";
 import { expect, it, vi } from "vitest";
 import { injectOpenCodeToolHeaders, observeOpenCodeV2 } from "../src/v2.js";
 
-async function openFixture(sessionID: string) {
+async function openFixture(sessionID: string, captureContent = true) {
   const exporter = new InMemorySpanExporter();
   const client = new SoftprobeClient({
     ingestionKey: "fixture", spanExporter: exporter, useSimpleProcessor: true, registerProvider: false,
@@ -23,10 +23,10 @@ async function openFixture(sessionID: string) {
     session: { hook },
     tool: { hook },
   } as unknown as Parameters<typeof observeOpenCodeV2>[0];
-  const cleanup = await observeOpenCodeV2(ctx, client);
+  const cleanup = await observeOpenCodeV2(ctx, client, { captureContent });
   const invoke = (name: string, event: object) => hooks.get(name)!({ sessionID, ...event });
-  const send = (type: string, data: object = {}) =>
-    emit({ type, created: Date.now(), data: { sessionID, ...data } });
+  const send = (type: string, data: object = {}, id?: string) =>
+    emit({ id, type, created: Date.now(), data: { sessionID, ...data } });
   return { exporter, cleanup, invoke, send };
 }
 
@@ -82,6 +82,48 @@ it("keeps each OpenCode V2 tool and reasoning event under its exact generation",
           baggage: "sp.session.id=travel",
         });
       }
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+it.each([true, false])("keeps one root session and honors the capture policy (%s)", async (captureContent) => {
+  const sessionID = "spcode-parent";
+  const childID = "spcode-child";
+  const { exporter, cleanup, invoke, send } = await openFixture(sessionID, captureContent);
+  const input = { text: "synthetic-parent-prompt" };
+  const tool = { messageID: "parent-reply", id: "delegate", tool: "subagent", input: { task: "synthetic-tool-input" } };
+  const child = { sessionID: childID, assistantMessageID: "child-reply" };
+  try {
+    invoke("prompt", { messageID: "parent-prompt", prompt: input });
+    invoke("context", { model, system: [], messages: [input], tools: { subagent: {} } });
+    invoke("execute.before", tool);
+    send("session.tool.progress", { id: tool.id, metadata: { sessionID: childID } }, "dispatch");
+    invoke("prompt", { sessionID: childID, messageID: "child-prompt", prompt: { text: "synthetic-child-prompt" } });
+    invoke("context", { sessionID: childID, model, system: [], messages: [], tools: {} });
+    send("session.reasoning.ended", { ...child, text: "synthetic-reasoning" }, "reasoning");
+    send("session.reasoning.ended", { ...child, text: "synthetic-reasoning" }, "reasoning");
+    send("session.text.ended", { ...child, text: "synthetic-child-reply" }, "child-text");
+    send("session.step.ended", { ...child, finish: "stop", tokens, cost: 0 }, "child-step");
+    send("session.execution.succeeded", { sessionID: childID }, "child-completed");
+    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(3));
+
+    invoke("execute.after", { ...tool, status: "completed", result: { content: "synthetic-tool-output" } });
+    invoke("execute.before", tool);
+    send("session.step.ended", { assistantMessageID: tool.messageID, finish: "stop", tokens, cost: 0 });
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(6));
+    const spans = exporter.getFinishedSpans();
+    const root = spans.find(span => span.attributes["sp.metadata.messageID"] === "parent-prompt")!;
+    const childTurn = spans.find(span => span.attributes["sp.metadata.messageID"] === "child-prompt")!;
+    const delegation = spans.find(span => span.name === "subagent")!;
+    expect(childTurn.parentSpanId).toBe(delegation.spanContext().spanId);
+    expect(spans.map(span => span.attributes["sp.session.id"])).toEqual(Array(6).fill(sessionID));
+    expect(spans.map(span => span.spanContext().traceId)).toEqual(Array(6).fill(root.spanContext().traceId));
+    const exported = JSON.stringify(spans.map(span => [span.attributes, span.events]));
+    for (const marker of ["synthetic-parent-prompt", "synthetic-child-prompt", "synthetic-reasoning", "synthetic-child-reply", "synthetic-tool-input", "synthetic-tool-output"]) {
+      expect(exported.includes(marker)).toBe(captureContent);
     }
   } finally {
     await cleanup();

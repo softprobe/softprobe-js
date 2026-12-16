@@ -453,7 +453,7 @@ export const SoftprobePlugin: Plugin = async (input) => {
  * Required so file:// installs do not fall through to legacy export scanning,
  * which would invoke every exported function/class (including Error subclasses).
  */
-export { injectOpenCodeToolHeaders } from "./v2.js";
+export { injectOpenCodeToolHeaders, observeOpenCodeV2 } from "./v2.js";
 
 export default {
   id: "softprobe-opencode",

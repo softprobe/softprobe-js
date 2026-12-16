@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
-import { ROOT_CONTEXT, trace } from "@opentelemetry/api";
+import { ROOT_CONTEXT, trace, type SpanContext } from "@opentelemetry/api";
 import {
   injectTraceHeaders,
   recordToolCalls,
@@ -11,10 +11,13 @@ import {
   type JsonValue,
   type Observation,
 } from "@softprobe/tracing";
+import { BoundedMap, BoundedSet } from "./bounded.js";
 import { loadSoftprobeCredentials } from "./config.js";
 import { inferToolKind } from "./tool-kind.js";
 
-type ActiveTools = Map<string, Map<string, Observation>>;
+type ToolSpan = { span: Observation; rootSessionId: string; name: string };
+type ActiveTools = Map<string, Map<string, ToolSpan>>;
+type ChildDispatch = { rootSessionId: string; parentSpanContext: SpanContext };
 const toolsKey = Symbol.for("@softprobe/opencode-plugin/v2-tools");
 const runtime = globalThis as typeof globalThis & { [toolsKey]?: ActiveTools };
 
@@ -22,44 +25,79 @@ export function injectOpenCodeToolHeaders(
   tool: { sessionID: string; id: string },
   headers?: Record<string, string>,
 ): Record<string, string> {
-  const span = runtime[toolsKey]?.get(tool.sessionID)?.get(tool.id)?.otelSpan;
-  if (!span) return { ...headers };
-  const active = trace.setSpan(ROOT_CONTEXT, span);
-  return injectTraceHeaders(headers, setSessionBaggage(active, tool.sessionID));
+  const activeTool = runtime[toolsKey]?.get(tool.sessionID)?.get(tool.id);
+  if (!activeTool) return { ...headers };
+  const active = trace.setSpan(ROOT_CONTEXT, activeTool.span.otelSpan);
+  return injectTraceHeaders(headers, setSessionBaggage(active, activeTool.rootSessionId));
 }
 
-type StepInput = { payload: JsonValue; tools: string[]; model: { id: string; providerID: string } };
-type ToolCall = { id: string; name: string; arguments: JsonValue };
+type StepInput = { payload?: JsonValue; tools: string[]; model: { id: string; providerID: string } };
+type ToolCall = { id: string; name: string; arguments?: JsonValue };
 type Step = { span: Generation; text: string[]; calls: ToolCall[] };
 type Turn = {
-  span: Observation;
+  messageId: string;
+  startedAt: number;
+  input?: JsonValue;
+  observation?: { span: Observation; rootSessionId: string };
   pending: StepInput[];
   steps: Map<string, Step>;
-  tools: Map<string, Observation>;
+  tools: Map<string, ToolSpan>;
+  seenTools: Set<string>;
   output?: JsonValue;
 };
 
-function json(value: unknown): JsonValue {
-  return JSON.parse(JSON.stringify(value ?? null));
+function json(value: unknown): JsonValue | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return undefined;
+  }
 }
 
 function report(error: unknown): void {
   process.stderr.write(`[softprobe-opencode] ${error instanceof Error ? error.message : String(error)}\n`);
 }
 
-export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeClient) {
+export async function observeOpenCodeV2(
+  ctx: Plugin.Context,
+  client: SoftprobeClient,
+  { captureContent = true }: { captureContent?: boolean } = {},
+) {
   const activeTools = runtime[toolsKey] ??= new Map();
   const turns = new Map<string, Turn>();
+  const children = new BoundedMap<ChildDispatch>(2048);
+  const prompts = new BoundedSet(4096);
+  const delivered = new BoundedSet(8192);
   const events = new AbortController();
+
+  const payload = (value: unknown) => captureContent ? json(value) : undefined;
+
+  function observationFor(sessionId: string, turn: Turn) {
+    if (turn.observation) return turn.observation;
+    const dispatch = children.get(sessionId);
+    const rootSessionId = dispatch?.rootSessionId ?? sessionId;
+    const span = client.startAgent({
+      name: "opencode.turn",
+      root: true,
+      parentSpanContext: dispatch?.parentSpanContext,
+      sessionId: rootSessionId,
+      startTime: turn.startedAt,
+      input: turn.input,
+      metadata: { messageID: turn.messageId },
+    });
+    return turn.observation = { span, rootSessionId };
+  }
 
   function stepFor(turn: Turn, sessionId: string, messageID: string, started?: number): Step {
     const existing = turn.steps.get(messageID);
     if (existing) return existing;
     const input = turn.pending.shift();
+    const { span: parent, rootSessionId } = observationFor(sessionId, turn);
     const span = client.startGeneration({
       name: "opencode.generation",
-      parent: turn.span,
-      sessionId,
+      parent,
+      sessionId: rootSessionId,
       startTime: started,
       model: input?.model.id,
       provider: input?.model.providerID,
@@ -77,57 +115,65 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
   function finishTurn(
     sessionId: string, turn: Turn, output = turn.output, statusMessage?: string,
   ): void {
-    for (const tool of turn.tools.values()) tool.end({ statusMessage: "Session ended before tool completion" });
+    for (const { span } of turn.tools.values()) span.end({ statusMessage: "Session ended before tool completion" });
     for (const step of turn.steps.values()) step.span.end({ statusMessage });
-    turn.span.end({ output, statusMessage });
+    observationFor(sessionId, turn).span.end({ output, statusMessage });
     turns.delete(sessionId);
     if (activeTools.get(sessionId) === turn.tools) activeTools.delete(sessionId);
   }
 
   await ctx.session.hook("prompt", event => {
-    if (turns.has(event.sessionID)) return;
-    const span = client.startAgent({
-      name: "opencode.turn",
-      root: true,
-      sessionId: event.sessionID,
-      input: json(event.prompt),
-      metadata: { messageID: event.messageID },
-    });
-    const turn = { span, pending: [], steps: new Map(), tools: new Map() };
+    const promptKey = JSON.stringify([event.sessionID, event.messageID]);
+    if (turns.has(event.sessionID) || prompts.has(promptKey)) return;
+    prompts.add(promptKey);
+    const turn: Turn = {
+      messageId: event.messageID,
+      startedAt: Date.now(),
+      input: payload(event.prompt),
+      pending: [],
+      steps: new Map(),
+      tools: new Map(),
+      seenTools: new Set(),
+    };
     turns.set(event.sessionID, turn);
     activeTools.set(event.sessionID, turn.tools);
   });
   await ctx.session.hook("context", event => {
     turns.get(event.sessionID)?.pending.push({
-      payload: json({ system: event.system, messages: event.messages }),
+      payload: payload({ system: event.system, messages: event.messages }),
       tools: Object.keys(event.tools),
       model: event.model,
     });
   });
   await ctx.tool.hook("execute.before", event => {
     const turn = turns.get(event.sessionID);
-    if (!turn || turn.tools.has(event.id)) return;
+    if (!turn || turn.seenTools.has(event.id)) return;
+    turn.seenTools.add(event.id);
     const step = stepFor(turn, event.sessionID, event.messageID);
-    const args = json(event.input);
+    const args = payload(event.input);
+    const { rootSessionId } = observationFor(event.sessionID, turn);
     step.calls.push({ id: event.id, name: event.tool, arguments: args });
-    turn.tools.set(event.id, client.startTool({
+    const span = client.startTool({
       name: event.tool,
       toolName: event.tool,
       toolCallId: event.id,
       kind: inferToolKind(event.tool),
       input: args,
       parent: step.span,
-      sessionId: event.sessionID,
-    }));
+      sessionId: rootSessionId,
+    });
+    turn.tools.set(event.id, { span, rootSessionId, name: event.tool });
   });
   await ctx.tool.hook("execute.after", event => {
     const tools = turns.get(event.sessionID)?.tools;
-    const tool = tools?.get(event.id);
+    const tool = tools?.get(event.id)?.span;
     if (!tool) return;
-    const output = json(event.status === "completed" ? event.result : event.error);
-    tool.addContentEvent("gen_ai.tool.message", toolResultEventPayload({
-      name: event.tool, toolCallId: event.id, content: output,
-    }));
+    const output = payload(event.status === "completed" ? event.result : event.error);
+    if (output !== undefined) {
+      tool.addContentEvent("gen_ai.tool.message", toolResultEventPayload({
+        name: event.tool, toolCallId: event.id, content: output,
+      }));
+    }
     tool.end({
       output,
       attributes: { "sp.tool.status": event.status === "completed" ? "ok" : "error" },
@@ -140,18 +186,33 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
     for await (const event of ctx.event.subscribe({
       signal: events.signal,
       types: ["session.step.started", "session.step.ended", "session.step.failed",
-        "session.text.ended", "session.reasoning.ended", "session.execution.succeeded",
+        "session.text.ended", "session.reasoning.ended", "session.tool.progress", "session.execution.succeeded",
         "session.execution.failed", "session.execution.interrupted"],
     })) {
       const data = event.data;
       const turn = turns.get(data.sessionID);
       if (!turn) continue;
+      if ("id" in event && typeof event.id === "string") {
+        if (delivered.has(event.id)) continue;
+        delivered.add(event.id);
+      }
+      if (event.type === "session.tool.progress") {
+        const childId = event.data.metadata.sessionID;
+        const tool = turn.tools.get(event.data.id);
+        if (tool?.name === "subagent" && typeof childId === "string" && childId !== data.sessionID) {
+          children.set(childId, {
+            rootSessionId: tool.rootSessionId,
+            parentSpanContext: tool.span.otelSpan.spanContext(),
+          });
+        }
+        continue;
+      }
       if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" ||
           event.type === "session.execution.interrupted") {
         if (event.type === "session.execution.failed") {
-          finishTurn(data.sessionID, turn, json(event.data.error), "Session execution failed");
+          finishTurn(data.sessionID, turn, payload(event.data.error), "Session execution failed");
         } else if (event.type === "session.execution.interrupted") {
-          finishTurn(data.sessionID, turn, json({ reason: event.data.reason }), "Session execution interrupted");
+          finishTurn(data.sessionID, turn, payload({ reason: event.data.reason }), "Session execution interrupted");
         } else {
           finishTurn(data.sessionID, turn);
         }
@@ -162,24 +223,24 @@ export async function observeOpenCodeV2(ctx: Plugin.Context, client: SoftprobeCl
       const step = stepFor(turn, data.sessionID, messageID, event.created);
       switch (event.type) {
         case "session.text.ended":
-          step.text.push(event.data.text);
+          if (captureContent) step.text.push(event.data.text);
           break;
         case "session.reasoning.ended":
           if (event.data.text.trim()) client.startEvent({
             name: "opencode.generation.reasoning",
             parent: step.span,
-            sessionId: data.sessionID,
+            sessionId: observationFor(data.sessionID, turn).rootSessionId,
             startTime: event.created,
-            output: { text: event.data.text },
+            output: payload({ text: event.data.text }),
             metadata: { messageID },
           }).end({ endTime: event.created });
           break;
         case "session.step.failed":
-          step.span.end({ output: json(event.data.error), endTime: event.created, statusMessage: "Model call failed" });
+          step.span.end({ output: payload(event.data.error), endTime: event.created, statusMessage: "Model call failed" });
           break;
         case "session.step.ended": {
           const { finish, tokens, cost } = event.data;
-          const output = json({ text: step.text.join(""), toolCalls: step.calls });
+          const output = payload({ text: step.text.join(""), toolCalls: step.calls });
           recordToolCalls(step.span, step.calls);
           step.span.end({
             output, completionEvent: output, endTime: event.created, finishReasons: [finish],

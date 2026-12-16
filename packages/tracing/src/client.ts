@@ -142,6 +142,8 @@ function createSoftprobeTracer(
 export interface SoftprobeClientOptions extends SoftprobeConfig {
   /** Ingestion Key (`spk_...`). */
   ingestionKey?: string;
+  /** Permit traces without an Ingestion Key at an explicitly configured HTTP(S) endpoint. */
+  allowUnauthenticatedIngest?: boolean;
   /**
    * Score API base. Defaults to `https://explorer.softprobe.ai/api/thelake`.
    * It does not change the OTLP trace destination.
@@ -177,7 +179,7 @@ export interface SoftprobeClientOptions extends SoftprobeConfig {
 export class SoftprobeClient {
   private readonly provider: NodeTracerProvider;
   private readonly runtime: ObservationRuntime;
-  private readonly scoreTransport: ScoreTransport;
+  private readonly scoreTransport?: ScoreTransport;
   private readonly registeredProvider: boolean;
   private readonly disableGlobalTracerOnShutdown: boolean;
   private shutDown = false;
@@ -258,8 +260,13 @@ export class SoftprobeClient {
 
   constructor(options: SoftprobeClientOptions) {
     const ingestionKey = options.ingestionKey?.trim();
+    const explicitEndpoint = options.otlp?.tracesEndpoint?.trim() || options.otlpEndpoint?.trim();
     if (!ingestionKey) {
-      throw new Error("ingestionKey is required");
+      if (!options.allowUnauthenticatedIngest) throw new Error("ingestionKey is required");
+      const url = explicitEndpoint && URL.canParse(explicitEndpoint) ? new URL(explicitEndpoint) : null;
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+        throw new Error("Unauthenticated ingest requires an explicit HTTP(S) traces endpoint");
+      }
     }
     const rawBaseUrl =
       options.baseUrl === undefined ? DEFAULT_THELAKE_BASE_URL : options.baseUrl;
@@ -269,8 +276,7 @@ export class SoftprobeClient {
     const baseUrl = rawBaseUrl.trim();
     validateOtlpProtocol(options.otlp?.protocol);
     const otlpEndpoint =
-      options.otlp?.tracesEndpoint?.trim() ||
-      options.otlpEndpoint?.trim() ||
+      explicitEndpoint ||
       deriveOtlpEndpoint(options.otlp?.endpoint ?? DEFAULT_THELAKE_BASE_URL);
     if (!options.spanExporter && !otlpEndpoint) {
       throw new Error("otlpEndpoint is required");
@@ -299,9 +305,11 @@ export class SoftprobeClient {
       options.spanExporter ??
       new OTLPTraceExporter({
         url: otlpEndpoint,
-        headers: mergeOtlpHeaders(options.otlp?.headers, options.headers, {
-          Authorization: `Bearer ${ingestionKey}`,
-        }),
+        headers: mergeOtlpHeaders(
+          options.otlp?.headers,
+          options.headers,
+          ingestionKey ? { Authorization: `Bearer ${ingestionKey}` } : undefined,
+        ),
         timeoutMillis: options.timeoutMs ?? 10_000,
       });
     const rawExporter: SpanExporter = {
@@ -431,12 +439,9 @@ export class SoftprobeClient {
 
     this.scoreTransport =
       options.scoreTransport ??
-      new HttpScoreTransport(
-        baseUrl,
-        ingestionKey,
-        options.headers ?? {},
-        options.timeoutMs ?? 10_000,
-      );
+      (ingestionKey
+        ? new HttpScoreTransport(baseUrl, ingestionKey, options.headers ?? {}, options.timeoutMs ?? 10_000)
+        : undefined);
   }
 
   get tracer(): Tracer {
@@ -554,6 +559,7 @@ export class SoftprobeClient {
 
   async createScore(options: CreateScoreOptions): Promise<void> {
     this.assertActive();
+    if (!this.scoreTransport) throw new Error("ingestionKey is required to create scores");
     const request = buildScoreRequest(options);
     await this.scoreTransport.createScore(request);
   }

@@ -70,6 +70,39 @@ describe("SoftprobeClient configuration", () => {
     ).toThrow(/ingestionKey/);
   });
 
+  it("exports without authorization only at an explicit endpoint when enabled", async () => {
+    expect(() => new SoftprobeClient({ allowUnauthenticatedIngest: true })).toThrow(/explicit HTTP/);
+    expect(() => new SoftprobeClient({
+      allowUnauthenticatedIngest: true,
+      otlp: { tracesEndpoint: "http://user:password@127.0.0.1/v1/traces" },
+    })).toThrow(/explicit HTTP/);
+    const requests: Array<{ path?: string; authorization?: string; bytes: number }> = [];
+    const server = createServer((request, response) => {
+      let bytes = 0;
+      request.on("data", (chunk) => { bytes += chunk.length; });
+      request.on("end", () => {
+        requests.push({ path: request.url, authorization: request.headers.authorization, bytes });
+        response.writeHead(200).end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test server port");
+    const client = new SoftprobeClient({
+      allowUnauthenticatedIngest: true,
+      otlp: { tracesEndpoint: `http://127.0.0.1:${address.port}/v1/traces` },
+    });
+    try {
+      client.startAgent({ name: "agent", root: true, sessionId: "synthetic-local" }).end();
+      await client.forceFlush();
+      expect(requests).toEqual([{ path: "/v1/traces", authorization: undefined, bytes: expect.any(Number) }]);
+      expect(requests[0]?.bytes).toBeGreaterThan(0);
+    } finally {
+      await client.shutdown();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("accepts a score API base without requiring an OTLP endpoint", async () => {
     const exporter = new InMemorySpanExporter();
     const client = new SoftprobeClient({
