@@ -55,7 +55,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           npm pkg set "version=$VERSION" --prefix packages/tracing
-          npm pkg set "version=$VERSION" --prefix packages/opencode-blackbox
           npm pkg set "version=$VERSION" --prefix packages/blackbox
           npm pkg set "version=$VERSION" --prefix packages/react-native
           for dir in \
@@ -85,7 +84,6 @@ jobs:
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
             packages/pi \
-            packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
             packages/web-record \
@@ -113,7 +111,6 @@ jobs:
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
             packages/pi \
-            packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
             packages/web-record \
@@ -142,7 +139,6 @@ jobs:
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
             packages/pi/package.json \
-            packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
@@ -157,7 +153,6 @@ jobs:
             packages/vercel-ai-sdk \
             packages/opencode-plugin \
             packages/pi \
-            packages/opencode-blackbox \
             packages/blackbox \
             packages/react-native \
             packages/web-record \
@@ -181,7 +176,6 @@ jobs:
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
             packages/pi/package.json \
-            packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
@@ -197,7 +191,6 @@ jobs:
             packages/vercel-ai-sdk/package.json \
             packages/opencode-plugin/package.json \
             packages/pi/package.json \
-            packages/opencode-blackbox/package.json \
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
