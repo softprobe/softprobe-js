@@ -130,8 +130,8 @@ const excludedCollectorPrefixes: Set<string> = (() => {
   const existing = store[kSoftprobeExcludedPrefixes] as Set<string> | undefined;
   if (existing) return existing;
   const created = new Set<string>([
-    "https://blackbox-ingest.softprobe.ai",
-    "https://blackbox-ingest-staging.softprobe.ai",
+    "https://blackbox.softprobe.ai",
+    "https://blackbox-staging.softprobe.ai",
   ]);
   try {
     store[kSoftprobeExcludedPrefixes] = created;

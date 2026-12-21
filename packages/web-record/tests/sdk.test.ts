@@ -265,7 +265,7 @@ describe("RecordSdk", () => {
       manual: true,
     });
     expect(testState.runtimeOptions).toMatchObject({
-      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
       httpBodyCapture: {},
     });
 
@@ -286,7 +286,7 @@ describe("RecordSdk", () => {
     } as never);
     expect(customScoreBase.enabled).toBe(true);
     expect(testState.runtimeOptions).toMatchObject({
-      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
     });
     expect(warn).not.toHaveBeenCalled();
   });
@@ -296,7 +296,7 @@ describe("RecordSdk", () => {
       ingestionKey: "staging-key",
       otlp: {
         tracesEndpoint:
-          "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+          "https://blackbox-staging.softprobe.ai/v1/traces",
         protocol: "http/protobuf",
         headers: { "x-browser-otlp": "yes" },
       },
@@ -306,7 +306,7 @@ describe("RecordSdk", () => {
 
     expect(testState.runtimeOptions).toMatchObject({
       ingestionKey: "staging-key",
-      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox-staging.softprobe.ai/v1/traces",
       otlpHeaders: { "x-browser-otlp": "yes" },
       resourceAttributes: { "deployment.environment.name": "staging" },
     });
@@ -538,7 +538,7 @@ describe("RecordSdk", () => {
       expect(session?.sessionId).toMatch(/^[0-9a-f-]{36}$/);
       expect(testState.runtimeOptions).toMatchObject({
         ingestionKey: "spk_script_tag",
-        otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+        otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
         httpBodyCapture: {},
       });
     } finally {

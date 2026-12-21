@@ -130,7 +130,9 @@ export function formatExplorerTraceDeepLink(
   if (!explorerBaseUrl) return undefined;
   const clean = explorerBaseUrl.trim().replace(/\/+$/, "");
   if (!clean) return undefined;
-  return `${clean}/?trace=${encodeURIComponent(traceId)}`;
+  const url = new URL(clean);
+  url.searchParams.set("trace", traceId);
+  return url.toString();
 }
 
 export class SinkHttpError extends Error {

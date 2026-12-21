@@ -98,15 +98,10 @@ function sessionStatePath(sessionId: string, env: NodeJS.ProcessEnv, homeDir: st
 
 function normalizeOtlpEndpoint(raw?: string): string {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed) return "https://blackbox-ingest.softprobe.ai/v1/traces";
+  if (!trimmed) return "https://blackbox.softprobe.ai/v1/traces";
   if (trimmed.endsWith("/v1/traces")) return trimmed;
-  if (trimmed === "https://blackbox-staging.softprobe.ai") {
-    return "https://blackbox-ingest-staging.softprobe.ai/v1/traces";
-  }
-  if (trimmed === "https://blackbox.softprobe.ai") {
-    return "https://blackbox-ingest.softprobe.ai/v1/traces";
-  }
-  return `${trimmed}/v1/traces`;
+  const origin = trimmed.replace(/^(https:\/\/blackbox(?:-staging)?\.softprobe\.ai)\/explorer$/, "$1");
+  return `${origin}/v1/traces`;
 }
 
 export async function resolveHookTelemetryConfig(

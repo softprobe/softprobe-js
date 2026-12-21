@@ -153,7 +153,7 @@ describe("@softprobe/e2e public contract and branded types", () => {
       endpoint: "https://blackbox-staging.softprobe.ai",
       softprobeApiKey: "api_key_test",
       workspaceId: "a0528065-36ad-4650-a184-1e745c7c695d",
-      explorerUrl: "https://blackbox-staging.softprobe.ai",
+      explorerUrl: "https://blackbox-staging.softprobe.ai/explorer",
     });
 
     const resolvedArex = resolveSinkConfig(
@@ -427,7 +427,7 @@ describe("BlackboxSink and ArexSink boundary parsers", () => {
     const snapshot = parseBlackboxTracePayload(
       VALID_TRACE_ID,
       tempoPayload,
-      `https://blackbox.softprobe.ai/?trace=${VALID_TRACE_ID}`,
+      `https://blackbox.softprobe.ai/explorer?trace=${VALID_TRACE_ID}`,
     );
 
     expect(snapshot.state).toBe("ingested");
@@ -453,7 +453,7 @@ describe("BlackboxSink and ArexSink boundary parsers", () => {
       endpoint: "https://blackbox.softprobe.ai",
       softprobeApiKey: "bb_secret",
       workspaceId: "ws_uuid",
-      explorerUrl: "https://blackbox.softprobe.ai",
+      explorerUrl: "https://blackbox.softprobe.ai/explorer",
       fetchImpl: async (_url, init) => {
         seenHeaders.push(new Headers(init?.headers));
         return new Response(JSON.stringify({ message: "trace not found" }), {

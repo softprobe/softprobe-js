@@ -3,9 +3,9 @@ import type {
   ResourceAttributes,
 } from "./types.js";
 
-export const DEFAULT_THELAKE_BASE_URL = "https://blackbox-ingest.softprobe.ai";
+export const DEFAULT_THELAKE_BASE_URL = "https://blackbox.softprobe.ai";
 
-const STAGING_INGEST_BASE_URL = "https://blackbox-ingest-staging.softprobe.ai";
+const STAGING_INGEST_BASE_URL = "https://blackbox-staging.softprobe.ai";
 
 export function defaultScoreBaseUrl(tracesEndpoint: string): string {
   return tracesEndpoint.startsWith(`${STAGING_INGEST_BASE_URL}/`)

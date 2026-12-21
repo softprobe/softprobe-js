@@ -465,7 +465,7 @@ describe("Blackbox session TriggerSource and createTraceScope", () => {
           isTraceInstrumentationError(err) &&
           err instanceof TraceInstrumentationError &&
           err.traceId === uninstrumentedTraceId &&
-          err.explorerTraceUrl === `${origin}/explorer/?trace=${uninstrumentedTraceId}`,
+          err.explorerTraceUrl === `${origin}/explorer?trace=${uninstrumentedTraceId}`,
       );
 
       await expect(
