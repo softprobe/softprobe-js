@@ -45,7 +45,8 @@ import {
   withSoftprobeSpan,
 } from "./propagation.js";
 import {
-  defaultIngestBaseUrl,
+  DEFAULT_THELAKE_BASE_URL,
+  defaultScoreBaseUrl,
   deriveOtlpEndpoint,
   mergeOtlpHeaders,
   MissingSoftprobeCredentialsError,
@@ -267,19 +268,15 @@ export class SoftprobeClient {
         throw new Error("Unauthenticated ingest requires an explicit HTTP(S) traces endpoint");
       }
     }
-    const taggedEnvironment = options.resourceAttributes?.["deployment.environment.name"];
-    const defaultBaseUrl = defaultIngestBaseUrl(
-      typeof taggedEnvironment === "string" ? taggedEnvironment : options.environment,
-    );
-    const rawBaseUrl = options.baseUrl === undefined ? defaultBaseUrl : options.baseUrl;
+    validateOtlpProtocol(options.otlp?.protocol);
+    const otlpEndpoint =
+      explicitEndpoint ||
+      deriveOtlpEndpoint(options.otlp?.endpoint ?? DEFAULT_THELAKE_BASE_URL);
+    const rawBaseUrl = options.baseUrl === undefined ? defaultScoreBaseUrl(otlpEndpoint) : options.baseUrl;
     if (!rawBaseUrl?.trim()) {
       throw new Error("baseUrl is required");
     }
     const baseUrl = rawBaseUrl.trim();
-    validateOtlpProtocol(options.otlp?.protocol);
-    const otlpEndpoint =
-      explicitEndpoint ||
-      deriveOtlpEndpoint(options.otlp?.endpoint ?? defaultBaseUrl);
     if (!options.spanExporter && !otlpEndpoint) {
       throw new Error("otlpEndpoint is required");
     }

@@ -5,9 +5,11 @@ import type {
 
 export const DEFAULT_THELAKE_BASE_URL = "https://blackbox-ingest.softprobe.ai";
 
-export function defaultIngestBaseUrl(environment?: string): string {
-  return environment === "staging"
-    ? "https://blackbox-ingest-staging.softprobe.ai"
+const STAGING_INGEST_BASE_URL = "https://blackbox-ingest-staging.softprobe.ai";
+
+export function defaultScoreBaseUrl(tracesEndpoint: string): string {
+  return tracesEndpoint.startsWith(`${STAGING_INGEST_BASE_URL}/`)
+    ? STAGING_INGEST_BASE_URL
     : DEFAULT_THELAKE_BASE_URL;
 }
 
@@ -192,9 +194,8 @@ export function resolveSoftprobeConfigFromEnv(
   const environment =
     asNonEmptyString(resourceAttributes["deployment.environment.name"]) ??
     asNonEmptyString(env.SOFTPROBE_ENVIRONMENT);
-  const defaultBaseUrl = defaultIngestBaseUrl(environment);
-  const baseUrl = asNonEmptyString(env.SOFTPROBE_BASE_URL) ?? defaultBaseUrl;
-  const otlp = resolveEnvOtlp(env, defaultBaseUrl);
+  const otlp = resolveEnvOtlp(env, DEFAULT_THELAKE_BASE_URL);
+  const baseUrl = asNonEmptyString(env.SOFTPROBE_BASE_URL) ?? defaultScoreBaseUrl(otlp.tracesEndpoint);
 
   return {
     ingestionKey,
@@ -226,22 +227,12 @@ export function resolveSoftprobeConfigFromObject(
   const environment =
     asNonEmptyString(rawResourceAttributes?.["deployment.environment.name"]) ??
     asNonEmptyString(obj.environment);
-  const defaultBaseUrl = defaultIngestBaseUrl(environment);
   const rawBaseUrl = obj.baseUrl ?? obj.base_url;
-  const baseUrl = rawBaseUrl === undefined
-    ? defaultBaseUrl
-    : asNonEmptyString(rawBaseUrl);
   if (!ingestionKey && !allowMissingIngestionKey) {
     throw new MissingSoftprobeCredentialsError(
       "ingestionKey is required",
     );
   }
-  if (!baseUrl) {
-    throw new MissingSoftprobeCredentialsError(
-      "baseUrl must be non-empty when provided",
-    );
-  }
-
   const rawOtlp = obj.otlp && typeof obj.otlp === "object" && !Array.isArray(obj.otlp)
     ? obj.otlp as Record<string, unknown>
     : {};
@@ -251,7 +242,13 @@ export function resolveSoftprobeConfigFromObject(
   );
   const legacyEndpoint = asNonEmptyString(obj.otlpEndpoint ?? obj.otlp_endpoint);
   const otlpEndpoint = tracesEndpoint ?? legacyEndpoint ??
-    deriveOtlpEndpoint(endpoint ?? defaultBaseUrl);
+    deriveOtlpEndpoint(endpoint ?? DEFAULT_THELAKE_BASE_URL);
+  const baseUrl = rawBaseUrl === undefined
+    ? defaultScoreBaseUrl(otlpEndpoint)
+    : asNonEmptyString(rawBaseUrl);
+  if (!baseUrl) {
+    throw new MissingSoftprobeCredentialsError("baseUrl must be non-empty when provided");
+  }
   const protocol = validateOtlpProtocol(rawOtlp.protocol);
   const otlpHeaders = headersFromObject(rawOtlp.headers);
   const serviceName =

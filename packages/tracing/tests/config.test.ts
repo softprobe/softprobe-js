@@ -69,7 +69,7 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     });
   });
 
-  it("parses score config and keeps traces on the staging default", () => {
+  it("keeps the default ingest host for staging telemetry labels", () => {
     expect(
       resolveSoftprobeConfigFromEnv({
         INGESTION_KEY: " pk ",
@@ -80,9 +80,9 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     ).toMatchObject({
       ingestionKey: "pk",
       baseUrl: "http://127.0.0.1:8091",
-      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
       otlp: {
-        tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+        tracesEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
         protocol: "http/json",
       },
       environment: "staging",
@@ -249,7 +249,7 @@ describe("resolveSoftprobeConfigFromObject", () => {
         protocol: "http/json",
       },
     })).toMatchObject({
-      baseUrl: "https://blackbox-ingest.softprobe.ai",
+      baseUrl: "https://blackbox-ingest-staging.softprobe.ai",
       otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     });
   });

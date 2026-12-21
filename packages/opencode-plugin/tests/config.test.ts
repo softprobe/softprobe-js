@@ -161,7 +161,7 @@ describe("loadSoftprobeCredentials", () => {
     }));
 
     const creds = await loadSoftprobeCredentials(path);
-    expect(creds.baseUrl).toBe("https://blackbox-ingest.softprobe.ai");
+    expect(creds.baseUrl).toBe("https://blackbox-ingest-staging.softprobe.ai");
     expect(creds.otlp.tracesEndpoint).toBe(
       "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     );
