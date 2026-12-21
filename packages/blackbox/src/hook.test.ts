@@ -51,7 +51,7 @@ describe("blackbox hook", () => {
       path.join(cfgDir, "agent-telemetry.json"),
       JSON.stringify({
         ingestionKey: "spk_test_123",
-        otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+        otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
       }),
     );
 

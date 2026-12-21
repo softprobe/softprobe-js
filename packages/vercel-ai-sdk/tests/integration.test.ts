@@ -210,7 +210,7 @@ describe("createSoftprobeObservationAttributes", () => {
       serviceName: "travel-concierge-agent",
       agentName: "concierge-agent",
       otlp: {
-        tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+        tracesEndpoint: "https://blackbox-staging.softprobe.ai/v1/traces",
         protocol: "http/protobuf",
       },
       resourceAttributes: { "deployment.environment.name": "staging" },

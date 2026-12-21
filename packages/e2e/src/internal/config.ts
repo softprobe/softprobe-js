@@ -228,12 +228,10 @@ function deriveExplorerBaseUrl(
     nonEmptyTrimmed(explicitExplorerUrl) ??
     nonEmptyTrimmed(env.SOFTPROBE_EXPLORER_URL) ??
     nonEmptyTrimmed(env.SP_EXPLORER_URL);
-  if (configured) {
-    return configured.replace(/\/+$/, "");
-  }
-  return /^https:\/\/blackbox(?:-staging)?\.softprobe\.ai$/.test(sinkEndpoint)
-    ? sinkEndpoint
-    : undefined;
+  const base = configured?.replace(/\/+$/, "") ?? sinkEndpoint;
+  return /^https:\/\/blackbox(?:-staging)?\.softprobe\.ai$/.test(base)
+    ? `${base}/explorer`
+    : configured ? base : undefined;
 }
 
 export function resolveSinkConfig(

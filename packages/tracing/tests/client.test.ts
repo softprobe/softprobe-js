@@ -136,7 +136,7 @@ describe("SoftprobeClient configuration", () => {
       ingestionKey: "staging-key",
       otlp: {
         tracesEndpoint:
-          "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+          "https://blackbox-staging.softprobe.ai/v1/traces",
         protocol: "http/protobuf",
         headers: { "x-direct": "yes" },
       },

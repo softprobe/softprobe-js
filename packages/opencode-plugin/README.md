@@ -58,7 +58,7 @@ Create `opencode-softprobe.json` in the OpenCode / spcode global config director
   "ingestionKey": "<Ingestion Key>",
   "agentName": "opencode",
   "otlp": {
-    "tracesEndpoint": "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+    "tracesEndpoint": "https://blackbox-staging.softprobe.ai/v1/traces",
     "protocol": "http/protobuf"
   },
   "resourceAttributes": { "deployment.environment.name": "staging" },
@@ -71,7 +71,7 @@ Create `opencode-softprobe.json` in the OpenCode / spcode global config director
 `otlp.endpoint` is a generic base URL and gets `/v1/traces` appended. `baseUrl`
 routes score API calls only. It never changes the trace destination. If no OTLP
 endpoint is configured, traces default to
-`https://blackbox-ingest.softprobe.ai/v1/traces`.
+`https://blackbox.softprobe.ai/v1/traces`.
 Credential parsing and validation use shared helpers from
 `@softprobe/tracing` (`resolveSoftprobeConfigFromEnv`, etc.); this package only
 adds the OpenCode config file path and soft-disable behavior when credentials are
@@ -82,7 +82,7 @@ export; `SOFTPROBE_BASE_URL` also selects where score writes go:
 
 ```bash
 export INGESTION_KEY="..."
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://blackbox-ingest-staging.softprobe.ai/v1/traces"
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://blackbox-staging.softprobe.ai/v1/traces"
 export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer ${INGESTION_KEY}"
 export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging"

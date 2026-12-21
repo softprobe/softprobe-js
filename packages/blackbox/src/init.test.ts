@@ -87,7 +87,7 @@ describe("runInit", () => {
                     agentId: "travel-ota",
                     ingestionKey: "spk_from_bootstrap",
                     envVar: "INGESTION_KEY",
-                    otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+                    otlpEndpoint: "https://blackbox-staging.softprobe.ai/v1/traces",
                   }),
                 },
               ],
@@ -131,7 +131,7 @@ describe("runInit", () => {
       envAction: "created",
       workspaceId: "ws-first",
       agentId: "travel-ota",
-      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox-staging.softprobe.ai/v1/traces",
     });
     await expect(readFile(path.join(dir, ".env"), "utf8")).resolves.toBe(
       "INGESTION_KEY=spk_from_bootstrap\n",
@@ -168,7 +168,7 @@ describe("runInit", () => {
                     agentName: "travel-ota",
                     ingestionKey: "spk_workspace_default",
                     envVar: "INGESTION_KEY",
-                    otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+                    otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
                   }),
                 },
               ],
@@ -209,7 +209,7 @@ describe("runInit", () => {
       workspaceId: "ws-default",
       keyId: "key-default",
       agentName: "travel-ota",
-      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
+      otlpEndpoint: "https://blackbox.softprobe.ai/v1/traces",
     });
   });
 });

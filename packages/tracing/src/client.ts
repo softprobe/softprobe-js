@@ -146,7 +146,7 @@ export interface SoftprobeClientOptions extends SoftprobeConfig {
   /** Permit traces without an Ingestion Key at an explicitly configured HTTP(S) endpoint. */
   allowUnauthenticatedIngest?: boolean;
   /**
-   * Score API base. Defaults to `https://blackbox-ingest.softprobe.ai`.
+   * Score API base. Defaults to `https://blackbox.softprobe.ai`.
    * It does not change the OTLP trace destination.
    */
   baseUrl?: string;
