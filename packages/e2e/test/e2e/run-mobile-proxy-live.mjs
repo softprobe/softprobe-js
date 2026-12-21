@@ -425,7 +425,7 @@ async function startInProcessBlackboxAndOtelBackend({ token, workspaceId }) {
       return;
     }
 
-    const sessionMatch = /^\/v1\/llm\/sessions\/([^/]+)$/.exec(url.pathname);
+    const sessionMatch = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
     if (req.method === "GET" && sessionMatch) {
       const sessionId = decodeURIComponent(sessionMatch[1]);
       const items = spansBySessionId.get(sessionId);
