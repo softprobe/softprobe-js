@@ -4,7 +4,7 @@
   "description": "OpenCode plugin that registers the Softprobe Blackbox remote MCP server and prompt guidance",
   "license": "MIT",
   "author": "SoftProbe, Inc. <support@softprobe.ai>",
-  "homepage": "https://explorer.softprobe.ai",
+  "homepage": "https://blackbox.softprobe.ai",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

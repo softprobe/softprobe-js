@@ -94,7 +94,7 @@ it("sends browser spans to the direct OTLP endpoint with configured headers", as
   vi.stubGlobal("fetch", originalFetch);
   runtime = createBrowserRuntime({
     ingestionKey: "staging-key",
-    otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+    otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     otlpHeaders: { "x-browser-otlp": "yes" },
     serviceName: "browser-test",
   }, createWebSessionState("browser-session"));
@@ -104,7 +104,7 @@ it("sends browser spans to the direct OTLP endpoint with configured headers", as
 
   expect(requests).toHaveLength(1);
   expect(requests[0]?.url).toBe(
-    "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+    "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
   );
   expect(requests[0]?.headers.get("authorization")).toBe("Bearer staging-key");
   expect(requests[0]?.headers.get("x-browser-otlp")).toBe("yes");
@@ -669,7 +669,7 @@ it("injects W3C baggage sp.session.id on same-origin fetch and XHR without touch
   const sessionState = createWebSessionState("ses_bag=1");
   const browserRuntime = createBrowserRuntime({
     apiKey: "agent-key",
-    otlpEndpoint: `${window.location.origin}/api/thelake/v1/traces`,
+    otlpEndpoint: `${window.location.origin}/v1/traces`,
     serviceName: "travel-ota-web",
     httpBodyCapture: false,
     apiOrigins: [window.location.origin, "https://api.example.test"],
@@ -700,7 +700,7 @@ it("injects W3C baggage sp.session.id on same-origin fetch and XHR without touch
   crossOriginXhr.open("GET", "https://api.example.test/api/external-xhr");
   crossOriginXhr.send();
 
-  await fetch(`${window.location.origin}/api/thelake/v1/traces`, { method: "POST" });
+  await fetch(`${window.location.origin}/v1/traces`, { method: "POST" });
 
   expect(fetchRequests[0]?.headers.get("baggage")).toBe("tenant=acme, sp.session.id=ses_bag%3D1");
   expect(fetchRequests[0]?.bodyText).toBe('{"origin":"SFO"}');

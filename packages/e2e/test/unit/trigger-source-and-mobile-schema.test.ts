@@ -79,15 +79,9 @@ describe("Blackbox session TriggerSource and createTraceScope", () => {
           return;
         }
 
-        if (req.method === "GET" && url.pathname === `/v1/llm/sessions/${sessionId}`) {
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end("<!doctype html><html><body>Explorer SPA</body></html>");
-          return;
-        }
-
         if (
           req.method === "GET" &&
-          url.pathname === `/api/thelake/v1/llm/sessions/${sessionId}`
+          url.pathname === `/v1/sessions/${sessionId}`
         ) {
           if (sessionSpans.length === 0) {
             res.writeHead(404, { "Content-Type": "application/json" });
@@ -99,7 +93,7 @@ describe("Blackbox session TriggerSource and createTraceScope", () => {
           return;
         }
 
-        const traceMatch = /^\/api\/thelake\/api\/traces\/([0-9a-f]{32})$/.exec(
+        const traceMatch = /^\/api\/traces\/([0-9a-f]{32})$/.exec(
           url.pathname,
         );
         if (req.method === "GET" && traceMatch) {
@@ -249,7 +243,7 @@ describe("Blackbox session TriggerSource and createTraceScope", () => {
 
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === `/v1/llm/sessions/${sessionId}`) {
+      if (req.method === "GET" && url.pathname === `/v1/sessions/${sessionId}`) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ session_id: sessionId, spans: sessionSpans }));
         return;

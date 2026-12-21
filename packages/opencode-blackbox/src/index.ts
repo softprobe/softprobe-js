@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import type { PluginOptions } from "@opencode/plugin";
 
 export const BLACKBOX_MCP_NAME = "blackbox";
-export const DEFAULT_BLACKBOX_MCP_URL = "https://explorer.softprobe.ai/mcp";
+export const DEFAULT_BLACKBOX_MCP_URL = "https://blackbox.softprobe.ai/mcp";
 
 export const BLACKBOX_SYSTEM_PROMPT = [
   "You have access to the Softprobe Blackbox MCP server (`blackbox`).",

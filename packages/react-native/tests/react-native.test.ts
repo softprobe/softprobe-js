@@ -635,7 +635,7 @@ describe("@softprobe/react-native OpenTelemetry extensions", () => {
 
     const sinkFetch: typeof fetch = async (input) => {
       const url = String(input);
-      if (url.includes("/v1/llm/sessions/sp-rn-e2e-compat-1")) {
+      if (url.includes("/v1/sessions/sp-rn-e2e-compat-1")) {
         return new Response(JSON.stringify(sessionEnvelope), {
           status: 200,
           headers: { "content-type": "application/json" },

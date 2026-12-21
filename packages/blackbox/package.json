@@ -4,7 +4,7 @@
   "description": "CLI for initializing Softprobe Blackbox telemetry in terminal-first projects",
   "license": "MIT",
   "author": "SoftProbe, Inc. <support@softprobe.ai>",
-  "homepage": "https://explorer.softprobe.ai",
+  "homepage": "https://blackbox.softprobe.ai",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

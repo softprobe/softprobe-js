@@ -27,7 +27,7 @@ describe("runInit", () => {
     const result = await runInit(
       {
         cwd: dir,
-        explorerUrl: "https://explorer.softprobe.ai" as ExplorerUrl,
+        explorerUrl: "https://blackbox.softprobe.ai" as ExplorerUrl,
         ingestionKey: "spk_direct_key" as IngestionKey,
         envFile: ".env",
         openBrowser: false,
@@ -38,7 +38,7 @@ describe("runInit", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result).toEqual({
       projectName: "api",
-      explorerUrl: "https://explorer.softprobe.ai",
+      explorerUrl: "https://blackbox.softprobe.ai",
       envPath: path.join(dir, ".env"),
       ingestionKey: "spk_direct_key",
       source: "flag",
@@ -56,16 +56,16 @@ describe("runInit", () => {
     const realFetch = globalThis.fetch;
     const fetchMock = vi.fn<FetchLike>(async (input, init) => {
       const url = String(input);
-      if (url === "https://explorer-staging.softprobe.ai/oauth/register") {
+      if (url === "https://blackbox-staging.softprobe.ai/oauth/register") {
         return new Response(JSON.stringify({ client_id: "client_123" }), { status: 201 });
       }
-      if (url === "https://explorer-staging.softprobe.ai/oauth/token") {
+      if (url === "https://blackbox-staging.softprobe.ai/oauth/token") {
         const body = String(init?.body ?? "");
         expect(body).toContain("grant_type=authorization_code");
         expect(body).toContain("code=auth_code_xyz");
         return new Response(JSON.stringify({ access_token: "mcp_jwt_token" }), { status: 200 });
       }
-      if (url === "https://explorer-staging.softprobe.ai/mcp") {
+      if (url === "https://blackbox-staging.softprobe.ai/mcp") {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer mcp_jwt_token");
         const rpc = JSON.parse(String(init?.body)) as {
           id: string;
@@ -87,7 +87,7 @@ describe("runInit", () => {
                     agentId: "travel-ota",
                     ingestionKey: "spk_from_bootstrap",
                     envVar: "INGESTION_KEY",
-                    otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+                    otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
                   }),
                 },
               ],
@@ -114,7 +114,7 @@ describe("runInit", () => {
     const result = await runInit(
       {
         cwd: dir,
-        explorerUrl: "https://explorer-staging.softprobe.ai" as ExplorerUrl,
+        explorerUrl: "https://blackbox-staging.softprobe.ai" as ExplorerUrl,
         envFile: ".env",
         openBrowser: true,
       },
@@ -124,14 +124,14 @@ describe("runInit", () => {
     expect(openUrl).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
       projectName: "travel-ota",
-      explorerUrl: "https://explorer-staging.softprobe.ai",
+      explorerUrl: "https://blackbox-staging.softprobe.ai",
       envPath: path.join(dir, ".env"),
       ingestionKey: "spk_from_bootstrap",
       source: "oauth",
       envAction: "created",
       workspaceId: "ws-first",
       agentId: "travel-ota",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     });
     await expect(readFile(path.join(dir, ".env"), "utf8")).resolves.toBe(
       "INGESTION_KEY=spk_from_bootstrap\n",
@@ -145,13 +145,13 @@ describe("runInit", () => {
     const realFetch = globalThis.fetch;
     const fetchMock = vi.fn<FetchLike>(async (input, init) => {
       const url = String(input);
-      if (url === "https://explorer.softprobe.ai/oauth/register") {
+      if (url === "https://blackbox.softprobe.ai/oauth/register") {
         return new Response(JSON.stringify({ client_id: "client_ws" }), { status: 201 });
       }
-      if (url === "https://explorer.softprobe.ai/oauth/token") {
+      if (url === "https://blackbox.softprobe.ai/oauth/token") {
         return new Response(JSON.stringify({ access_token: "mcp_ws_jwt" }), { status: 200 });
       }
-      if (url === "https://explorer.softprobe.ai/mcp") {
+      if (url === "https://blackbox.softprobe.ai/mcp") {
         const rpc = JSON.parse(String(init?.body)) as { id: string };
         return new Response(
           JSON.stringify({
@@ -168,7 +168,7 @@ describe("runInit", () => {
                     agentName: "travel-ota",
                     ingestionKey: "spk_workspace_default",
                     envVar: "INGESTION_KEY",
-                    otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+                    otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
                   }),
                 },
               ],
@@ -192,7 +192,7 @@ describe("runInit", () => {
     const result = await runInit(
       {
         cwd: dir,
-        explorerUrl: "https://explorer.softprobe.ai" as ExplorerUrl,
+        explorerUrl: "https://blackbox.softprobe.ai" as ExplorerUrl,
         envFile: ".env",
         openBrowser: true,
       },
@@ -201,7 +201,7 @@ describe("runInit", () => {
 
     expect(result).toEqual({
       projectName: "travel-ota",
-      explorerUrl: "https://explorer.softprobe.ai",
+      explorerUrl: "https://blackbox.softprobe.ai",
       envPath: path.join(dir, ".env"),
       ingestionKey: "spk_workspace_default",
       source: "oauth",
@@ -209,7 +209,7 @@ describe("runInit", () => {
       workspaceId: "ws-default",
       keyId: "key-default",
       agentName: "travel-ota",
-      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
     });
   });
 });

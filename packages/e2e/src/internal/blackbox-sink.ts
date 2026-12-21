@@ -665,7 +665,6 @@ export class BlackboxSink implements TraceSink {
   readonly #workspaceId: string | undefined;
   readonly #explorerUrl: string | undefined;
   readonly #fetchImpl: typeof fetch;
-  #preferredTracePrefix: string | null = null;
 
   constructor(options: BlackboxSinkOptions) {
     this.sinkUrl = options.endpoint.replace(/\/+$/, "");
@@ -684,73 +683,37 @@ export class BlackboxSink implements TraceSink {
     signal: AbortSignal,
   ): Promise<TracePollSnapshot> {
     const encodedId = encodeURIComponent(traceId);
-    const defaultPrefixes = this.sinkUrl.endsWith("/api/thelake")
-      ? [this.sinkUrl]
-      : [this.sinkUrl, `${this.sinkUrl}/api/thelake`];
-    const prefixes = this.#preferredTracePrefix
-      ? [
-          this.#preferredTracePrefix,
-          ...defaultPrefixes.filter((p) => p !== this.#preferredTracePrefix),
-        ]
-      : defaultPrefixes;
-
-    let lastResponse: Response | null = null;
-    let lastRequestUrl = `${prefixes[0]}/api/traces/${encodedId}`;
-
-    for (const prefix of prefixes) {
-      const requestUrl = `${prefix}/api/traces/${encodedId}`;
-      lastRequestUrl = requestUrl;
-      const response = await this.#fetchImpl(requestUrl, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          ...formatAuthHeader(this.#softprobeApiKey),
-          ...(this.#workspaceId ? { "X-Workspace-Id": this.#workspaceId } : {}),
-        },
-        signal,
-      });
-      lastResponse = response;
-      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-      if (response.status === 404 || contentType.includes("text/html")) {
-        continue;
-      }
-      if (!response.ok) {
-        const retryable =
-          response.status === 429 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504;
-        const bodySnippet = (await response.text().catch(() => "")).slice(0, 240);
-        throw new SinkHttpError(
-          `Blackbox trace lookup GET ${requestUrl} failed with HTTP ${response.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
-          response.status,
-          retryable,
-        );
-      }
-
-      this.#preferredTracePrefix = prefix;
-      const rawJson: unknown = await response.json();
-      return parseBlackboxTracePayload(
-        traceId,
-        rawJson,
-        this.buildExplorerTraceUrl(traceId),
-      );
-    }
-
-    if (lastResponse && !lastResponse.ok && lastResponse.status !== 404) {
+    const requestUrl = `${this.sinkUrl}/api/traces/${encodedId}`;
+    const response = await this.#fetchImpl(requestUrl, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        ...formatAuthHeader(this.#softprobeApiKey),
+        ...(this.#workspaceId ? { "X-Workspace-Id": this.#workspaceId } : {}),
+      },
+      signal,
+    });
+    if (response.status === 404) return { traceId, state: "awaiting_server_span" };
+    if (!response.ok) {
       const retryable =
-        lastResponse.status === 429 ||
-        lastResponse.status === 502 ||
-        lastResponse.status === 503 ||
-        lastResponse.status === 504;
-      const bodySnippet = (await lastResponse.text().catch(() => "")).slice(0, 240);
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+      const bodySnippet = (await response.text().catch(() => "")).slice(0, 240);
       throw new SinkHttpError(
-        `Blackbox trace lookup GET ${lastRequestUrl} failed with HTTP ${lastResponse.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
-        lastResponse.status,
+        `Blackbox trace lookup GET ${requestUrl} failed with HTTP ${response.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
+        response.status,
         retryable,
       );
     }
-
-    return { traceId, state: "awaiting_server_span" };
+    if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) {
+      return { traceId, state: "awaiting_server_span" };
+    }
+    return parseBlackboxTracePayload(
+      traceId,
+      await response.json(),
+      this.buildExplorerTraceUrl(traceId),
+    );
   }
 }

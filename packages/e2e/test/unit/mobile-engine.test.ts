@@ -767,7 +767,7 @@ describe("@softprobe/e2e/mobile public entrypoint in proxy and session modes", (
         res.end(JSON.stringify(stored));
         return;
       }
-      const sessionMatch = /^\/v1\/llm\/sessions\/([^/]+)$/.exec(url.pathname);
+      const sessionMatch = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
       if (req.method === "GET" && sessionMatch) {
         const sid = decodeURIComponent(sessionMatch[1]!);
         const spans = sessionSpansById.get(sid);

@@ -66,7 +66,7 @@ describe("instrument()", () => {
       { softprobeClient: client },
       {
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
-          "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+          "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         OTEL_EXPORTER_OTLP_TRACES_HEADERS: "Authorization=Bearer staging-key",
         OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/protobuf",
         OTEL_RESOURCE_ATTRIBUTES: "deployment.environment.name=staging",

@@ -98,14 +98,14 @@ describe("@softprobe/opencode-blackbox", () => {
   });
 
   it("uses BLACKBOX_MCP_URL when set", async () => {
-    process.env.BLACKBOX_MCP_URL = "https://explorer-staging.softprobe.ai/mcp";
+    process.env.BLACKBOX_MCP_URL = "https://blackbox-staging.softprobe.ai/mcp";
     const test = createPluginContext();
 
     await plugin.setup(test.context);
 
     expect(test.servers.get(BLACKBOX_MCP_NAME)).toEqual({
       type: "remote",
-      url: "https://explorer-staging.softprobe.ai/mcp",
+      url: "https://blackbox-staging.softprobe.ai/mcp",
     });
   });
 

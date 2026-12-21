@@ -9,7 +9,7 @@ import type {
 export const DEFAULT_POLL_TIMEOUT_MS = 30_000;
 export const DEFAULT_POLL_INTERVAL_MS = 250;
 export const DEFAULT_SETTLE_MS = 150;
-export const DEFAULT_BLACKBOX_ENDPOINT = "https://explorer.softprobe.ai/api/thelake";
+export const DEFAULT_BLACKBOX_ENDPOINT = "https://blackbox.softprobe.ai";
 
 const SOFTPROBE_OPTION_KEYS = new Set<string>([
   "sink",
@@ -216,13 +216,6 @@ function normalizeEndpointUrl(rawEndpoint: string, kind: "blackbox" | "arex"): s
       `Softprobe ${kind} endpoint must use http: or https:, got ${parsed.protocol}`,
     );
   }
-  if (
-    kind === "blackbox" &&
-    (parsed.pathname === "" || parsed.pathname === "/") &&
-    /^explorer(?:-[a-z0-9-]+)?\.softprobe\.ai$/i.test(parsed.hostname)
-  ) {
-    return `${parsed.origin}/api/thelake`;
-  }
   return trimmed;
 }
 
@@ -238,10 +231,9 @@ function deriveExplorerBaseUrl(
   if (configured) {
     return configured.replace(/\/+$/, "");
   }
-  if (sinkEndpoint.endsWith("/api/thelake")) {
-    return sinkEndpoint.slice(0, -"/api/thelake".length);
-  }
-  return undefined;
+  return /^https:\/\/blackbox(?:-staging)?\.softprobe\.ai$/.test(sinkEndpoint)
+    ? sinkEndpoint
+    : undefined;
 }
 
 export function resolveSinkConfig(

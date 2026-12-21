@@ -267,7 +267,7 @@ async function startInProcessBlackboxAndBackendStack() {
       return;
     }
 
-    const sessionMatch = /^\/v1\/llm\/sessions\/([^/]+)$/.exec(parsedUrl.pathname);
+    const sessionMatch = /^\/v1\/sessions\/([^/]+)$/.exec(parsedUrl.pathname);
     if (req.method === "GET" && sessionMatch?.[1]) {
       const requestedSession = decodeURIComponent(sessionMatch[1]);
       const matchingSpans = [];
@@ -1477,7 +1477,7 @@ async function main() {
       "ingested softprobe.ui.action click span with causedTraces",
       async () => {
         const sessionRes = await fetch(
-          `${stack.sinkBaseUrl}/v1/llm/sessions/${encodeURIComponent(targetSessionId)}`,
+          `${stack.sinkBaseUrl}/v1/sessions/${encodeURIComponent(targetSessionId)}`,
         );
         const sessionJson = await sessionRes.json();
         const uiSpans = (sessionJson.spans ?? []).filter(
@@ -1508,7 +1508,7 @@ async function main() {
     );
 
     const sessionRes = await fetch(
-      `${stack.sinkBaseUrl}/v1/llm/sessions/${encodeURIComponent(targetSessionId)}`,
+      `${stack.sinkBaseUrl}/v1/sessions/${encodeURIComponent(targetSessionId)}`,
     );
     const sessionEnvelope = await sessionRes.json();
     const traceId = snapshot.inviteRequests[0].traceId;

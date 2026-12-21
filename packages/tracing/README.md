@@ -35,14 +35,14 @@ For staging, standard OTLP environment variables configure the trace exporter:
 
 ```sh
 export INGESTION_KEY="<Ingestion Key>"
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://explorer-staging.softprobe.ai/api/thelake/v1/traces"
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://blackbox-ingest-staging.softprobe.ai/v1/traces"
 export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer ${INGESTION_KEY}"
 export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/json"
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging"
 ```
 
 Without a custom endpoint, the SDK exports traces to
-`https://explorer.softprobe.ai/api/thelake/v1/traces`.
+`https://blackbox-ingest.softprobe.ai/v1/traces`.
 
 `SOFTPROBE_BASE_URL` routes score requests only. It never changes the trace
 destination. If no OTLP endpoint is configured, the SDK uses the production
@@ -55,7 +55,7 @@ The same values can be passed directly to the SDK:
 const client = new SoftprobeClient({
   ingestionKey: "<Ingestion Key>",
   otlp: {
-    tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+    tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     protocol: "http/json",
   },
   resourceAttributes: { "deployment.environment.name": "staging" },

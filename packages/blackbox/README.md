@@ -10,7 +10,7 @@ npx @softprobe/blackbox init
 
 Options:
 
-- `--explorer-url <url>`: Explorer base URL (default: `https://explorer.softprobe.ai`)
+- `--explorer-url <url>`: Explorer base URL (default: `https://blackbox.softprobe.ai`)
 - `--ingestion-key <key>`: Provide an existing ingestion key for non-interactive/CI setups
 - `--project <name>`: Override the project name inferred from `package.json` or directory name
 - `--env-file <path>`: Target env file (default: `.env`)

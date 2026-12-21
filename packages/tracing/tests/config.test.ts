@@ -28,22 +28,22 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     expect(resolveSoftprobeConfigFromEnv({})).toBeNull();
     expect(resolveSoftprobeConfigFromEnv({ INGESTION_KEY: "pk" }))
       .toMatchObject({
-        baseUrl: "https://explorer.softprobe.ai/api/thelake",
-        otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+        baseUrl: "https://blackbox-ingest.softprobe.ai",
+        otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
       });
   });
 
   it("uses standard OTLP settings without a Softprobe API base", () => {
     expect(resolveSoftprobeConfigFromEnv({
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
-        "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+        "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       OTEL_EXPORTER_OTLP_TRACES_HEADERS: "Authorization=Bearer staging-key",
       OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/protobuf",
       OTEL_RESOURCE_ATTRIBUTES: "deployment.environment.name=staging",
     })).toMatchObject({
       ingestionKey: "staging-key",
-      baseUrl: "https://explorer.softprobe.ai/api/thelake",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      baseUrl: "https://blackbox-ingest-staging.softprobe.ai",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       resourceAttributes: { "deployment.environment.name": "staging" },
     });
   });
@@ -54,7 +54,7 @@ describe("resolveSoftprobeConfigFromEnv", () => {
       SOFTPROBE_BASE_URL: "https://scores.example.test/api",
     })).toMatchObject({
       baseUrl: "https://scores.example.test/api",
-      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
     });
   });
 
@@ -62,14 +62,14 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     expect(resolveSoftprobeConfigFromEnv({
       INGESTION_KEY: "staging-key",
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
-        "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+        "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     })).toMatchObject({
       ingestionKey: "staging-key",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     });
   });
 
-  it("parses score config and keeps traces on the production default", () => {
+  it("parses score config and keeps traces on the staging default", () => {
     expect(
       resolveSoftprobeConfigFromEnv({
         INGESTION_KEY: " pk ",
@@ -80,9 +80,9 @@ describe("resolveSoftprobeConfigFromEnv", () => {
     ).toMatchObject({
       ingestionKey: "pk",
       baseUrl: "http://127.0.0.1:8091",
-      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       otlp: {
-        tracesEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+        tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         protocol: "http/json",
       },
       environment: "staging",
@@ -94,10 +94,10 @@ describe("resolveSoftprobeConfigFromEnv", () => {
 
   it("uses standard OTLP trace-specific settings and resource attributes", () => {
     const cfg = resolveSoftprobeConfigFromEnv({
-      SOFTPROBE_BASE_URL: "https://explorer-staging.softprobe.ai/api/thelake",
+      SOFTPROBE_BASE_URL: "https://blackbox-ingest-staging.softprobe.ai",
       OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example/base",
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
-        "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+        "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer common,x-common=yes",
       OTEL_EXPORTER_OTLP_TRACES_HEADERS:
         "authorization=Bearer staging,x-traces=yes",
@@ -110,10 +110,10 @@ describe("resolveSoftprobeConfigFromEnv", () => {
 
     expect(cfg).toMatchObject({
       ingestionKey: "staging",
-      baseUrl: "https://explorer-staging.softprobe.ai/api/thelake",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      baseUrl: "https://blackbox-ingest-staging.softprobe.ai",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       otlp: {
-        tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+        tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         protocol: "http/json",
         headers: {
           authorization: "Bearer staging",
@@ -161,19 +161,19 @@ describe("resolveSoftprobeConfigFromEnv", () => {
 
   it("uses the generic endpoint as a base and the generic headers as defaults", () => {
     const cfg = resolveSoftprobeConfigFromEnv({
-      SOFTPROBE_BASE_URL: "https://explorer-staging.softprobe.ai/api/thelake",
+      SOFTPROBE_BASE_URL: "https://blackbox-ingest-staging.softprobe.ai",
       OTEL_EXPORTER_OTLP_HEADERS:
         "Authorization=Bearer staging,x-common=yes",
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
       OTEL_EXPORTER_OTLP_ENDPOINT:
-        "https://explorer-staging.softprobe.ai/api/thelake",
+        "https://blackbox-ingest-staging.softprobe.ai",
     });
 
     expect(cfg?.otlpEndpoint).toBe(
-      "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     );
     expect(cfg?.otlp).toMatchObject({
-      endpoint: "https://explorer-staging.softprobe.ai/api/thelake",
+      endpoint: "https://blackbox-ingest-staging.softprobe.ai",
       protocol: "http/json",
       headers: {
         Authorization: "Bearer staging",
@@ -200,14 +200,14 @@ describe("resolveSoftprobeConfigFromObject", () => {
     ).toMatchObject({
       ingestionKey: "pk",
       baseUrl: "https://softprobe.example",
-      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
     });
   });
 
   it("defaults direct configuration to the production traces endpoint", () => {
     expect(resolveSoftprobeConfigFromObject({ ingestionKey: "pk" })).toMatchObject({
-      baseUrl: "https://explorer.softprobe.ai/api/thelake",
-      otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+      baseUrl: "https://blackbox-ingest.softprobe.ai",
+      otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
     });
   });
 
@@ -219,7 +219,7 @@ describe("resolveSoftprobeConfigFromObject", () => {
         otlp: {
           endpoint: "https://collector.example/base",
           tracesEndpoint:
-            "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+            "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
           protocol: "http/json",
           headers: { "x-sdk": "direct" },
         },
@@ -228,11 +228,11 @@ describe("resolveSoftprobeConfigFromObject", () => {
     ).toMatchObject({
       ingestionKey: "pk",
       baseUrl: "https://scores.example.test/api",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
       otlp: {
         endpoint: "https://collector.example/base",
         tracesEndpoint:
-          "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+          "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         protocol: "http/json",
         headers: { "x-sdk": "direct" },
       },
@@ -245,12 +245,12 @@ describe("resolveSoftprobeConfigFromObject", () => {
       ingestionKey: "staging-key",
       otlp: {
         tracesEndpoint:
-          "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+          "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         protocol: "http/json",
       },
     })).toMatchObject({
-      baseUrl: "https://explorer.softprobe.ai/api/thelake",
-      otlpEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+      baseUrl: "https://blackbox-ingest.softprobe.ai",
+      otlpEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
     });
   });
 

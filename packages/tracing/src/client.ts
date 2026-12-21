@@ -45,7 +45,7 @@ import {
   withSoftprobeSpan,
 } from "./propagation.js";
 import {
-  DEFAULT_THELAKE_BASE_URL,
+  defaultIngestBaseUrl,
   deriveOtlpEndpoint,
   mergeOtlpHeaders,
   MissingSoftprobeCredentialsError,
@@ -145,7 +145,7 @@ export interface SoftprobeClientOptions extends SoftprobeConfig {
   /** Permit traces without an Ingestion Key at an explicitly configured HTTP(S) endpoint. */
   allowUnauthenticatedIngest?: boolean;
   /**
-   * Score API base. Defaults to `https://explorer.softprobe.ai/api/thelake`.
+   * Score API base. Defaults to `https://blackbox-ingest.softprobe.ai`.
    * It does not change the OTLP trace destination.
    */
   baseUrl?: string;
@@ -191,11 +191,10 @@ export class SoftprobeClient {
     const ingestionKey = overrides.ingestionKey?.trim();
     const baseUrl =
       overrides.baseUrl?.trim() ||
-      process.env.SOFTPROBE_BASE_URL?.trim() ||
-      DEFAULT_THELAKE_BASE_URL;
+      process.env.SOFTPROBE_BASE_URL?.trim();
     const cfg = resolveSoftprobeConfigFromEnv({
       ...process.env,
-      SOFTPROBE_BASE_URL: baseUrl,
+      ...(baseUrl ? { SOFTPROBE_BASE_URL: baseUrl } : {}),
       ...(ingestionKey ? { INGESTION_KEY: ingestionKey } : {}),
     });
     if (!cfg) {
@@ -268,8 +267,11 @@ export class SoftprobeClient {
         throw new Error("Unauthenticated ingest requires an explicit HTTP(S) traces endpoint");
       }
     }
-    const rawBaseUrl =
-      options.baseUrl === undefined ? DEFAULT_THELAKE_BASE_URL : options.baseUrl;
+    const taggedEnvironment = options.resourceAttributes?.["deployment.environment.name"];
+    const defaultBaseUrl = defaultIngestBaseUrl(
+      typeof taggedEnvironment === "string" ? taggedEnvironment : options.environment,
+    );
+    const rawBaseUrl = options.baseUrl === undefined ? defaultBaseUrl : options.baseUrl;
     if (!rawBaseUrl?.trim()) {
       throw new Error("baseUrl is required");
     }
@@ -277,7 +279,7 @@ export class SoftprobeClient {
     validateOtlpProtocol(options.otlp?.protocol);
     const otlpEndpoint =
       explicitEndpoint ||
-      deriveOtlpEndpoint(options.otlp?.endpoint ?? DEFAULT_THELAKE_BASE_URL);
+      deriveOtlpEndpoint(options.otlp?.endpoint ?? defaultBaseUrl);
     if (!options.spanExporter && !otlpEndpoint) {
       throw new Error("otlpEndpoint is required");
     }

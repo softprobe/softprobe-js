@@ -70,11 +70,7 @@ export function autoInstrumentFromEnv(
   env: SoftprobeEnvSource = process.env,
 ): CallbackHandler | null {
   if (envFlagDisabled(env)) return null;
-  const config = resolveSoftprobeConfigFromEnv({
-    ...env,
-    SOFTPROBE_BASE_URL:
-      env.SOFTPROBE_BASE_URL?.trim() || "https://explorer.softprobe.ai/api/thelake",
-  });
+  const config = resolveSoftprobeConfigFromEnv(env);
   if (!config) return null;
   const softprobeClient = params.softprobeClient ?? new SoftprobeClient({
     ingestionKey: config.ingestionKey,

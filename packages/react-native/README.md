@@ -40,7 +40,7 @@ If your app does not configure its own `TracerProvider`, call `initSoftprobeReac
 import { initSoftprobeReactNative } from "@softprobe/react-native";
 
 export const softprobe = initSoftprobeReactNative({
-	endpoint: "https://explorer.softprobe.ai/api/thelake",
+	endpoint: "https://blackbox.softprobe.ai",
 	ingestionKey: process.env.EXPO_PUBLIC_SOFTPROBE_KEY,
 	platform: "ios",
 	serviceName: "acme-mobile",

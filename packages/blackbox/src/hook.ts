@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import {
-  DEFAULT_EXPLORER_URL,
   INGESTION_KEY_ENV_VAR,
   type FetchLike,
   type HookAgent,
@@ -99,10 +98,15 @@ function sessionStatePath(sessionId: string, env: NodeJS.ProcessEnv, homeDir: st
 
 function normalizeOtlpEndpoint(raw?: string): string {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed) return `${DEFAULT_EXPLORER_URL}/api/thelake/v1/traces`;
+  if (!trimmed) return "https://blackbox-ingest.softprobe.ai/v1/traces";
   if (trimmed.endsWith("/v1/traces")) return trimmed;
-  if (trimmed.endsWith("/api/thelake")) return `${trimmed}/v1/traces`;
-  return `${trimmed}/api/thelake/v1/traces`;
+  if (trimmed === "https://blackbox-staging.softprobe.ai") {
+    return "https://blackbox-ingest-staging.softprobe.ai/v1/traces";
+  }
+  if (trimmed === "https://blackbox.softprobe.ai") {
+    return "https://blackbox-ingest.softprobe.ai/v1/traces";
+  }
+  return `${trimmed}/v1/traces`;
 }
 
 export async function resolveHookTelemetryConfig(
