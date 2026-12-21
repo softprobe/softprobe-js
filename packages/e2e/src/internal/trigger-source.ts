@@ -587,74 +587,33 @@ export function createBlackboxSessionTriggerSource(
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const clockSkewPadMs = options.clockSkewPadMs ?? 0;
-  let preferredSessionPrefix: string | null = null;
-
-  const defaultPrefixes = cleanEndpoint.endsWith("/api/thelake")
-    ? [cleanEndpoint]
-    : [cleanEndpoint, `${cleanEndpoint}/api/thelake`];
-
   const fetchRawSession = async (signal: AbortSignal): Promise<unknown> => {
-    const encodedSessionId = encodeURIComponent(sessionId);
-    const prefixes = preferredSessionPrefix
-      ? [
-          preferredSessionPrefix,
-          ...defaultPrefixes.filter((p) => p !== preferredSessionPrefix),
-        ]
-      : defaultPrefixes;
-
-    let lastResponse: Response | null = null;
-    let lastRequestUrl = `${prefixes[0]}/v1/llm/sessions/${encodedSessionId}`;
-
-    for (const prefix of prefixes) {
-      const requestUrl = `${prefix}/v1/llm/sessions/${encodedSessionId}`;
-      lastRequestUrl = requestUrl;
-      const response = await fetchImpl(requestUrl, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          ...formatAuthHeader(options.token),
-          ...(options.workspaceId ? { "X-Workspace-Id": options.workspaceId } : {}),
-        },
-        signal,
-      });
-      lastResponse = response;
-      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-      if (response.status === 404 || contentType.includes("text/html")) {
-        continue;
-      }
-      if (!response.ok) {
-        const retryable =
-          response.status === 429 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504;
-        const bodySnippet = (await response.text().catch(() => "")).slice(0, 240);
-        throw new SinkHttpError(
-          `Blackbox session lookup GET ${requestUrl} failed with HTTP ${response.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
-          response.status,
-          retryable,
-        );
-      }
-
-      preferredSessionPrefix = prefix;
-      return response.json();
-    }
-
-    if (lastResponse && !lastResponse.ok && lastResponse.status !== 404) {
+    const requestUrl = `${cleanEndpoint}/v1/sessions/${encodeURIComponent(sessionId)}`;
+    const response = await fetchImpl(requestUrl, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        ...formatAuthHeader(options.token),
+        ...(options.workspaceId ? { "X-Workspace-Id": options.workspaceId } : {}),
+      },
+      signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
       const retryable =
-        lastResponse.status === 429 ||
-        lastResponse.status === 502 ||
-        lastResponse.status === 503 ||
-        lastResponse.status === 504;
-      const bodySnippet = (await lastResponse.text().catch(() => "")).slice(0, 240);
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+      const bodySnippet = (await response.text().catch(() => "")).slice(0, 240);
       throw new SinkHttpError(
-        `Blackbox session lookup GET ${lastRequestUrl} failed with HTTP ${lastResponse.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
-        lastResponse.status,
+        `Blackbox session lookup GET ${requestUrl} failed with HTTP ${response.status}${bodySnippet ? ` (${bodySnippet})` : ""}`,
+        response.status,
         retryable,
       );
     }
-
-    return null;
+    if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) return null;
+    return response.json();
   };
 
   const buildScopedSource = (bounds: WindowBoundsMs | undefined): SessionTriggerSource => ({

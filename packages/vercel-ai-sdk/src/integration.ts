@@ -130,8 +130,8 @@ const excludedCollectorPrefixes: Set<string> = (() => {
   const existing = store[kSoftprobeExcludedPrefixes] as Set<string> | undefined;
   if (existing) return existing;
   const created = new Set<string>([
-    "https://explorer.softprobe.ai/api/thelake",
-    "https://explorer-staging.softprobe.ai/api/thelake",
+    "https://blackbox-ingest.softprobe.ai",
+    "https://blackbox-ingest-staging.softprobe.ai",
   ]);
   try {
     store[kSoftprobeExcludedPrefixes] = created;
@@ -158,9 +158,6 @@ function shouldSkipOutgoingTracePropagation(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl, "http://127.0.0.1");
     if (/\/v1\/(?:traces|logs|metrics|scores)\/?$/i.test(parsed.pathname)) {
-      return true;
-    }
-    if (/\/api\/thelake(?:\/|$)/i.test(parsed.pathname)) {
       return true;
     }
   } catch {}

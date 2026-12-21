@@ -27,7 +27,7 @@ describe("parseCliArgs", () => {
         [
           "init",
           "--explorer-url",
-          "https://explorer-staging.softprobe.ai/",
+          "https://blackbox-staging.softprobe.ai/",
           "--ingestion-key=spk_ci_123",
           "--project",
           "checkout-svc",
@@ -40,7 +40,7 @@ describe("parseCliArgs", () => {
       kind: "init",
       options: {
         cwd: "/tmp/my-app",
-        explorerUrl: "https://explorer-staging.softprobe.ai",
+        explorerUrl: "https://blackbox-staging.softprobe.ai",
         ingestionKey: "spk_ci_123",
         projectName: "checkout-svc",
         envFile: ".env.local",

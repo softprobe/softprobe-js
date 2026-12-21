@@ -24,12 +24,12 @@ If `opencode mcp list` says no servers are configured immediately after setup, r
 
 ## Configuration
 
-By default, the plugin registers the remote MCP server at `https://explorer.softprobe.ai/mcp`.
+By default, the plugin registers the remote MCP server at `https://blackbox.softprobe.ai/mcp`.
 
 To point at another Softprobe Explorer instance, set `BLACKBOX_MCP_URL`:
 
 ```bash
-export BLACKBOX_MCP_URL="https://explorer-staging.softprobe.ai/mcp"
+export BLACKBOX_MCP_URL="https://blackbox-staging.softprobe.ai/mcp"
 ```
 
 Or pass `url` in the plugin options in `opencode.json`:
@@ -40,7 +40,7 @@ Or pass `url` in the plugin options in `opencode.json`:
     {
       "package": "@softprobe/opencode-blackbox",
       "options": {
-        "url": "https://explorer-staging.softprobe.ai/mcp"
+        "url": "https://blackbox-staging.softprobe.ai/mcp"
       }
     }
   ]
@@ -50,6 +50,6 @@ Or pass `url` in the plugin options in `opencode.json`:
 To configure the MCP server directly instead, run this from the project where you want to use Blackbox, then authenticate:
 
 ```bash
-opencode mcp add blackbox --url https://explorer.softprobe.ai/mcp
+opencode mcp add blackbox --url https://blackbox.softprobe.ai/mcp
 opencode mcp auth blackbox
 ```

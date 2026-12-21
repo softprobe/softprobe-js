@@ -51,7 +51,7 @@ describe("blackbox hook", () => {
       path.join(cfgDir, "agent-telemetry.json"),
       JSON.stringify({
         ingestionKey: "spk_test_123",
-        otlpEndpoint: "https://explorer.softprobe.ai/api/thelake/v1/traces",
+        otlpEndpoint: "https://blackbox-ingest.softprobe.ai/v1/traces",
       }),
     );
 
@@ -129,7 +129,7 @@ describe("blackbox hook", () => {
 
     const env = {
       SOFTPROBE_INGESTION_KEY: "spk_claude_456",
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:8787/api/thelake/v1/traces",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:8787/v1/traces",
     };
 
     await runHook(
@@ -187,7 +187,7 @@ describe("blackbox hook", () => {
         env: {
           INGESTION_KEY: "spk_claude_ws",
           SOFTPROBE_AGENT_NAME: "coding-concierge",
-          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:8787/api/thelake/v1/traces",
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:8787/v1/traces",
         },
         homeDir: home,
       },

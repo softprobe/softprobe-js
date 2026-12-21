@@ -1,4 +1,4 @@
-export const DEFAULT_EXPLORER_URL = "https://explorer.softprobe.ai";
+export const DEFAULT_EXPLORER_URL = "https://blackbox.softprobe.ai";
 export const INGESTION_KEY_ENV_VAR = "INGESTION_KEY";
 
 export type ExplorerUrl = string & { readonly __brand: "ExplorerUrl" };

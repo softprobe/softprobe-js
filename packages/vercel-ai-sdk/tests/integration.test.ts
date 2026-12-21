@@ -210,7 +210,7 @@ describe("createSoftprobeObservationAttributes", () => {
       serviceName: "travel-concierge-agent",
       agentName: "concierge-agent",
       otlp: {
-        tracesEndpoint: "https://explorer-staging.softprobe.ai/api/thelake/v1/traces",
+        tracesEndpoint: "https://blackbox-ingest-staging.softprobe.ai/v1/traces",
         protocol: "http/protobuf",
       },
       resourceAttributes: { "deployment.environment.name": "staging" },
@@ -337,9 +337,9 @@ describe("createSoftprobeObservationAttributes", () => {
 
     const client = new SoftprobeClient({
       ingestionKey: "spk_test_e2e",
-      baseUrl: `http://127.0.0.1:${collectorPort}/api/thelake`,
+      baseUrl: `http://127.0.0.1:${collectorPort}`,
       otlp: {
-        tracesEndpoint: `http://127.0.0.1:${collectorPort}/api/thelake/v1/traces`,
+        tracesEndpoint: `http://127.0.0.1:${collectorPort}/v1/traces`,
       },
       useSimpleProcessor: true,
     });
@@ -377,7 +377,7 @@ describe("createSoftprobeObservationAttributes", () => {
                 out.end("{}");
               });
               await fetch(
-                `http://127.0.0.1:${collectorPort}/api/thelake/v1/traces`,
+                `http://127.0.0.1:${collectorPort}/v1/traces`,
                 { method: "POST", body: "{}" },
               );
               toolSpan.end();

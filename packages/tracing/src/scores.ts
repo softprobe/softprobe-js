@@ -75,7 +75,7 @@ export class HttpScoreTransport {
   ) {}
 
   async createScore(request: ScoreRequest): Promise<void> {
-    const url = `${this.baseUrl.replace(/\/$/, "")}/v1/llm/scores`;
+    const url = `${this.baseUrl.replace(/\/$/, "")}/v1/scores`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
