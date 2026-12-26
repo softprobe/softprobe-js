@@ -3,6 +3,7 @@ export {
   afterEach,
   beforeAll,
   beforeEach,
+  bindWebAttempt,
   describe,
   softprobeWeb,
   test,

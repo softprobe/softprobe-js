@@ -48,3 +48,19 @@ The Playwright entry point shares one trace ledger for bound browser
 and API POSTs. [The admission check](../../packages/e2e/test/integration/admission.test.ts)
 covers retries, redirects, stale context, protected markers and teardown.
 Tracing-only consumers use the same package without a private driver.
+
+### Shared web trace windows
+
+The root web fixture exposes its current browser attempt to
+`bindWebAttempt`. Browser taps and API requests share that attempt's
+ledger, including inside a trace window. The [web integration
+test](../../packages/e2e/test/integration/headless-chromium.test.ts)
+checks the outbound trace ID and isolated cleanup. This public package
+has no dependency on a callback engine.
+
+### Reused mobile devices
+
+`@softprobe/e2e/mobile` supplies app launch arguments for one attempt.
+Run the mobile proxy tests to check startup, stale binding rejection and
+one admission per POST. A restart with the same arguments retains the owner.
+The tracing-only install needs no private driver.

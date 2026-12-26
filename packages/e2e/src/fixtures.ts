@@ -1,7 +1,9 @@
 import {
   test as webTest,
   web,
+  surfaceOf,
   type Browser,
+  type PlaywrightLiveSurface,
   type WebFixtures,
 } from "@e2e-dev/web";
 import {
@@ -32,6 +34,8 @@ import {
   pollOutboundHttp,
   type VerifiedTraceEvent,
 } from "./internal/poller.js";
+import type { AttemptOptions, WebAttempt } from "./internal/attempt.js";
+import { bindPlaywrightAttempt, boundPost, traceLedgers } from "./internal/playwright-attempt.js";
 import { stageVerifiedTraceRecord } from "./internal/reporter.js";
 import type { TraceSink } from "./internal/sink-shared.js";
 import {
@@ -45,6 +49,34 @@ import type {
   SoftprobeWebOptions,
   TraceScope,
 } from "./types.js";
+
+interface WebBinding {
+  context: ReturnType<PlaywrightLiveSurface["context"]>;
+  active?: Promise<WebAttempt>;
+}
+
+const webBindings = new WeakMap<Browser, WebBinding>();
+
+export async function bindWebAttempt(browser: Browser, options: AttemptOptions): Promise<WebAttempt> {
+  const binding = webBindings.get(browser);
+  if (!binding || !traceLedgers.has(binding.context)) throw new Error("Expected an active softprobeWeb fixture");
+  if (binding.active) throw new Error("Web browser already bound");
+  const pending = bindPlaywrightAttempt(binding.context, options);
+  binding.active = pending;
+  try {
+    const attempt = await binding.active;
+    return {
+      ...attempt,
+      async stop() {
+        if (webBindings.get(browser) === binding && binding.active === pending) delete binding.active;
+        await attempt.stop();
+      },
+    };
+  } catch (error) {
+    delete binding.active;
+    throw error;
+  }
+}
 
 export interface SoftprobeTestFixtures {
   readonly trace: TraceScope;
@@ -161,6 +193,8 @@ export function softprobeWeb(
             "Expected @e2e-dev/web browser fixture factory to return a Browser surface",
           );
         }
+        const surface = surfaceOf(base);
+        if (surface) webBindings.set(created, { context: surface.context() });
         return created;
       },
     },
@@ -256,8 +290,15 @@ export const test = webTest.extend<SoftprobeTestFixtures>({
         current.metadata.apiOrigins,
       );
 
+      const binding = webBindings.get(browser);
+      if (binding) traceLedgers.set(binding.context, ledger);
       for (const pattern of patterns) {
-        await browser.route(pattern, (route) => ledger.handleRoute(route));
+        await browser.route(pattern, (route) => {
+          if (binding && boundPost(binding.context, route.request.method, route.request.url)) {
+            return route.fallback();
+          }
+          return ledger.handleRoute(route);
+        });
       }
 
       let cachedSink: TraceSink | undefined;
@@ -291,6 +332,11 @@ export const test = webTest.extend<SoftprobeTestFixtures>({
         await use(scope);
       } finally {
         abortController.abort();
+        if (binding) {
+          webBindings.delete(browser);
+          traceLedgers.delete(binding.context);
+          if (binding.active) await (await binding.active).stop();
+        }
       }
     },
     { scope: "test", auto: true },

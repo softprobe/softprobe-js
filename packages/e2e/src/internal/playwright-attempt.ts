@@ -3,27 +3,8 @@ import type { APIResponse, BrowserContext, Route } from "@playwright/test";
 import { BrowserAttemptLedger } from "./correlator.js";
 import { mergeBaggageHeader } from "./mobile-proxy.js";
 
-export interface RootAdmission {
-  readonly traceId: string;
-  readonly parentSpanId: string;
-  readonly origin: string;
-  readonly method: "POST";
-  readonly path: string;
-}
-
-/** The authenticated relay client checks the envelope, generation, deadline and RPC identity. */
-interface Registration {
-  readonly sessionId: string;
-  readonly origin: string;
-  admit(root: RootAdmission): Promise<{ forType: "ADMIT"; sequence: number }>;
-  close(): Promise<void>;
-}
-
-export interface AttemptOptions {
-  readonly baseURL: string;
-  readonly paths: readonly string[];
-  register(sessionId: string): Promise<Registration>;
-}
+import { checkHeaders, checkEntryPaths, admitEntry, type AttemptOptions, type Registration } from "./attempt.js";
+export type { AttemptOptions, RootAdmission } from "./attempt.js";
 
 export interface PlaywrightAttempt {
   readonly sessionId: string;
@@ -39,18 +20,6 @@ export function boundPost(context: BrowserContext, method: string, url: string):
   return method === "POST" && attempts.get(context)?.(new URL(url)) === true;
 }
 
-function checkHeaders(headers: Record<string, string>): void {
-  if ("traceparent" in headers || "sp-schedule-replay" in headers || "x-sp-replay-sig" in headers ||
-      "x-sp-inject-entry" in headers || "x-session-id" in headers || "sp-session-id" in headers ||
-      headers.tracestate?.split(",").some(member => /^sp\s*=/i.test(member.trim()))) {
-    throw new Error("Conflicting trace context");
-  }
-  for (const member of headers.baggage?.split(",") ?? []) {
-    const key = decodeURIComponent(member.split("=", 1)[0]!.trim()).trim();
-    if (key.toLowerCase() === "sp.session.id") throw new Error("Conflicting session baggage");
-  }
-}
-
 function checkResponse(response: APIResponse): void {
   if (response.status() >= 300 && response.status() < 400) {
     throw new Error("Redirect on a bound request");
@@ -61,15 +30,7 @@ export async function bindPlaywrightAttempt(
   context: BrowserContext,
   options: AttemptOptions,
 ): Promise<PlaywrightAttempt> {
-  const base = new URL(options.baseURL);
-  if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.pathname !== "/" ||
-      base.search || base.hash || !options.paths.length) throw new Error("Expected an application origin and entry paths");
-  const paths = new Set(options.paths);
-  for (const path of paths) {
-    if (!path.startsWith("/") || path.startsWith("//") || new URL(path, base).pathname !== path) {
-      throw new Error("Invalid entry path");
-    }
-  }
+  const { base, paths } = checkEntryPaths(options);
   if (attempts.has(context)) throw new Error("Browser context already bound");
   const sessionId = randomUUID();
   const match = (url: URL) => url.origin === base.origin && !url.username && !url.password && paths.has(url.pathname);
@@ -84,13 +45,8 @@ export async function bindPlaywrightAttempt(
       method: "POST", url: url.href, headers,
     });
     if (!recorded?.spanId || !mintedTraceparent) throw new Error("Missing fresh trace");
-    const ack = await owner.admit({
-      traceId: recorded.traceId, parentSpanId: recorded.spanId,
-      origin: url.origin, method: "POST", path: url.pathname,
-    });
-    if (stopping || ack.forType !== "ADMIT" || !Number.isSafeInteger(ack.sequence) || ack.sequence < 1) {
-      throw new Error("Admission rejected");
-    }
+    await admitEntry(owner, url, recorded);
+    if (stopping) throw new Error("Inactive request");
     return {
       ...headers,
       "x-sp-inject-entry": "1",
