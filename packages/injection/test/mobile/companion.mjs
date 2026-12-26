@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { runMaestro } from "@softprobe/inject/maestro";
-import { inject } from "@softprobe/inject/mobile";
+import { runMaestro } from "@softprobe/injection/maestro";
+import { inject } from "@softprobe/injection/mobile";
 import { relay } from "../relay.ts";
 import { decline } from "./payment.ts";
 

@@ -1,4 +1,4 @@
-import type { Context } from "@softprobe/inject/mobile";
+import type { Context } from "@softprobe/injection/mobile";
 
 export function decline(ctx: Context<string>) {
   return ctx.operation === "authorize"

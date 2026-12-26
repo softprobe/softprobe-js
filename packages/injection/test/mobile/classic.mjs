@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { inject } from "@softprobe/inject/mobile";
-import { runMaestro } from "@softprobe/inject/maestro";
+import { inject } from "@softprobe/injection/mobile";
+import { runMaestro } from "@softprobe/injection/maestro";
 import { decline } from "./payment.ts";
 
 const [, , baseURL, file] = process.argv;

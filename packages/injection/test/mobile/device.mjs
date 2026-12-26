@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { inject } from "@softprobe/inject/mobile";
+import { inject } from "@softprobe/injection/mobile";
 import { relay } from "../relay.ts";
 import { decline } from "./payment.ts";
 

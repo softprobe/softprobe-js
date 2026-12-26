@@ -21,8 +21,8 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
-      - run: npm run typecheck -w @softprobe/inject
+      - run: npm run typecheck -w @softprobe/injection
       - run: E2E_TELEMETRY_DISABLED=1 npm test
-      - run: npm run control -w @softprobe/inject
-      - run: npm run browser -w @softprobe/inject
-      - run: npm run web -w @softprobe/inject
+      - run: npm run control -w @softprobe/injection
+      - run: npm run browser -w @softprobe/injection
+      - run: npm run web -w @softprobe/injection

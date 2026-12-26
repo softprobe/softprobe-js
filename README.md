@@ -18,7 +18,7 @@ This repository is part of the Softprobe Blackbox ecosystem alongside public sib
 | [`@softprobe/react-native`](packages/react-native) | React Native and Expo telemetry and semantic action capture |
 | [`@softprobe/web-record`](packages/web-record) | Browser session recording (rrweb → OTLP) |
 | [`@softprobe/e2e`](packages/e2e) | Browser and mobile end-to-end testing SDK |
-| [`@softprobe/inject`](packages/inject) | Node test driver for Arex dependency responses and delivery verification |
+| [`@softprobe/injection`](packages/injection) | Node test driver for Arex dependency responses and delivery verification |
 
 ## Examples
 
@@ -33,7 +33,7 @@ See [`examples/README.md`](examples/README.md). Docs: [LangChain install](https:
 
 ## Develop
 
-Use Node.js 24.15 or later for the workspace tests. See the [inject quickstart](packages/inject)
+Use Node.js 24.15 or later for the workspace tests. See the [injection quickstart](packages/injection)
 to build and install the driver with its matching test adapters from source.
 
 ```bash
@@ -56,7 +56,7 @@ Requires a Trusted Publisher on **each** package pointing at this repo and
 workflow filename exactly `release.yml` (case-sensitive). Configurations
 created after 2026-05-20 must also allow the publish action.
 
-For the first `@softprobe/inject` publish, use a prerelease version and
+For the first `@softprobe/injection` publish, use a prerelease version and
 the `bootstrap` dist-tag. Set its optional `@softprobe/e2e` peer to the
 planned SDK release version. The current registry build of
 `@softprobe/e2e@0.3.0` lacks the required bindings. Configure Trusted
@@ -67,7 +67,7 @@ set to the planned stable version, without the `v` prefix.
 
 ```bash
 npm ci && npm run build
-cd packages/inject
+cd packages/injection
 npm pkg set "version=${VERSION:?}-bootstrap.0" "peerDependencies.@softprobe/e2e=$VERSION"
 npm publish --tag bootstrap --access public --provenance=false
 ```

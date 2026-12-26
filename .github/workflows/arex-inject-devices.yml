@@ -5,9 +5,9 @@ on:
     paths:
       - 'packages/e2e/src/internal/mobile-proxy.ts'
       - 'packages/e2e/src/mobile.ts'
-      - 'packages/inject/src/mobile.ts'
-      - 'packages/inject/src/maestro.ts'
-      - 'packages/inject/test/mobile/**'
+      - 'packages/injection/src/mobile.ts'
+      - 'packages/injection/src/maestro.ts'
+      - 'packages/injection/test/mobile/**'
       - '.github/workflows/arex-inject-devices.yml'
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: packages/inject
+        working-directory: packages/injection
     env:
       MAESTRO_CLI_NO_ANALYTICS: "1"
       E2E_TELEMETRY_DISABLED: "1"
@@ -41,8 +41,8 @@ jobs:
       - name: Build the driver and adapters
         working-directory: .
         run: |
-          npm ci --no-audit --no-fund -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject
-          npm run build -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject
+          npm ci --no-audit --no-fund -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/injection
+          npm run build -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/injection
       - name: Install Maestro
         run: |
           curl -fsSL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.1/maestro.zip -o "$RUNNER_TEMP/maestro.zip"

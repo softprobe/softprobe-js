@@ -1,4 +1,4 @@
-# @softprobe/inject
+# @softprobe/injection
 
 Choose how a dependency responds during a test and verify what the service
 received. The Node driver runs your callback locally. It can return JSON,
@@ -14,15 +14,15 @@ Run these commands at the root of `softprobe-js`. Keep the same shell open.
 
 ```sh
 npm ci
-npm run build -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject
+npm run build -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/injection
 packs=$(mktemp -d)
-npm pack -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject --pack-destination "$packs"
+npm pack -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/injection --pack-destination "$packs"
 ```
 
 In your Node test project, install the driver as a development dependency.
 
 ```sh
-npm install -D "$packs"/softprobe-inject-*.tgz
+npm install -D "$packs"/softprobe-injection-*.tgz
 ```
 
 For Playwright, web, mobile, or Maestro, install the matching adapters too.
@@ -40,12 +40,12 @@ From the repository root, run the checks against a local test relay.
 They need no account, credentials, or other repositories.
 
 ```sh
-npm run typecheck -w @softprobe/inject
-npm test -w @softprobe/inject
-npm run control -w @softprobe/inject
+npm run typecheck -w @softprobe/injection
+npm test -w @softprobe/injection
+npm run control -w @softprobe/injection
 npx playwright install chromium
-npm run browser -w @softprobe/inject
-npm run web -w @softprobe/inject
+npm run browser -w @softprobe/injection
+npm run web -w @softprobe/injection
 ```
 
 The control test exercises the local socket and MCP server directly.
@@ -64,7 +64,7 @@ test deployment. Save the test under a suite with a `tsconfig.json`.
 
 ```ts
 import { test } from "@playwright/test";
-import { inject } from "@softprobe/inject/playwright";
+import { inject } from "@softprobe/injection/playwright";
 
 test.use({ serviceWorkers: "block" });
 test("declined payment", async ({ context }) => {
@@ -95,7 +95,7 @@ requests outside the browser. The worker checks the nearest suite
 The registered application origin comes from the authenticated deployment.
 
 ```ts
-import { inject } from "@softprobe/inject";
+import { inject } from "@softprobe/injection";
 
 const baseURL = "https://classic.test";
 const { operations } = await inject.inspect({ baseURL });
@@ -141,7 +141,7 @@ Only decision bytes, call identifiers and digests cross the socket.
 
 ## CLI and MCP
 
-The `@softprobe/inject/control` entry point exports `main` for the `sp inject`
+The `@softprobe/injection/control` entry point exports `main` for the `sp inject`
 CLI and its MCP server. The host loads handler modules before listening.
 Use only trusted modules. A TypeScript module needs a `tsconfig.json` in
 its directory and Node support for its syntax.
@@ -153,7 +153,7 @@ budget. Each local socket waits at most 25 seconds between messages.
 
 ## Web tests
 
-Import `inject` from `@softprobe/inject/web`. Pass the current
+Import `inject` from `@softprobe/injection/web`. Pass the current
 `@softprobe/e2e` browser fixture as `browser` alongside `baseURL`, the
 suite root, targets and callback. Keep the same `app`, `screen` and
 `trace` fixtures. Each bound request uses the trace ledger of that web
@@ -168,7 +168,7 @@ keeps the handler and Arex credentials. Use the same launch arguments for
 a restart and a new run for each retry.
 
 ```ts
-import { inject } from "@softprobe/inject/mobile";
+import { inject } from "@softprobe/injection/mobile";
 
 const run = await inject.start({
   platform: "android", serial, baseURL, startupPath: "/",
@@ -188,7 +188,7 @@ The proxy accepts only the startup path and registered POST paths. A build
 that ignores the URL fails readiness. Closing the run removes the Android
 port mapping. A lost worker drops its socket and the relay expires its owner.
 
-From `packages/inject`, run `bash test/mobile/install.sh ios "$UDID"` on a
+From `packages/injection`, run `bash test/mobile/install.sh ios "$UDID"` on a
 disposable simulator or
 `bash test/mobile/install.sh android "$SERIAL"` on a disposable emulator.
 Use the same platform and device ID in `npm run mobile -- ios "$UDID"` or
@@ -201,10 +201,10 @@ and proxy on a private test host.
 
 The local Node companion owns the driver session while Maestro runs the flow.
 Install Maestro 2.12.1 and the native test build. Import the trusted TypeScript
-handler at startup and call `runMaestro` from `@softprobe/inject/maestro`.
+handler at startup and call `runMaestro` from `@softprobe/injection/maestro`.
 
 ```ts
-import { runMaestro } from "@softprobe/inject/maestro";
+import { runMaestro } from "@softprobe/injection/maestro";
 import { decline } from "./payment.ts";
 
 const receipts = await runMaestro({
@@ -218,7 +218,7 @@ Pass `AREX_BASE_URL` as the test build's API base in
 [launchApp](https://docs.maestro.dev/reference/commands-available/launchapp).
 Use [Maestro's HTTP client](https://docs.maestro.dev/maestro-flows/javascript/make-http-requests)
 to call the named readiness step before a tap. The example
-[`ready.js`](https://github.com/softprobe/softprobe-js/blob/main/packages/inject/test/mobile/ready.js) contains no Node imports. Its only
+[`ready.js`](https://github.com/softprobe/softprobe-js/blob/main/packages/injection/test/mobile/ready.js) contains no Node imports. Its only
 request goes to the local companion.
 
 The companion checks delivery independently when Maestro exits. A failed
@@ -226,7 +226,7 @@ assertion, a missing readiness check or a missing receipt fails the run.
 Use an AbortSignal to interrupt the flow. Each launch gets a new binding.
 
 Run `npm run maestro -- android "$SERIAL"` after installing the fixture.
-The device check drives [the payment flow](https://github.com/softprobe/softprobe-js/blob/main/packages/inject/test/mobile/decline.yaml), verifies
+The device check drives [the payment flow](https://github.com/softprobe/softprobe-js/blob/main/packages/injection/test/mobile/decline.yaml), verifies
 a wrong target and a failed UI assertion separately, interrupts a live flow
 and checks a fresh launch.
 

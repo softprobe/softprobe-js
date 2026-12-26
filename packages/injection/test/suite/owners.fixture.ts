@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { inject } from "@softprobe/inject/playwright";
+import { inject } from "@softprobe/injection/playwright";
 
 test.describe.configure({ mode: "parallel" });
 test.use({ serviceWorkers: "block" });

@@ -1,14 +1,15 @@
 # SDK release feature map
 
 The next GitHub Release publishes all eleven workspaces together.
-Before tagging the first release with `@softprobe/inject`, complete its
-[npm bootstrap](../../README.md#release).
+Before tagging the first release with `@softprobe/injection`, complete its
+[npm bootstrap](../../README.md#release). The registry check accepts a
+package with only a `bootstrap` tag and stops if the package is missing.
 
 | User-visible result | Implementation | Evidence to check |
 | --- | --- | --- |
 | A published GitHub Release starts the release | `.github/workflows/release.yml` trigger: `release.published` | Workflow run is associated with the requested release tag |
 | The tag sets a consistent version | `Validate and extract version` and `Set package versions` in `release.yml` | Tag is `vX.Y.Z`; the publish logs show that version for every package |
-| These eleven packages are published | `packages/tracing`, `packages/langchain`, `packages/vercel-ai-sdk`, `packages/opencode-plugin`, `packages/pi`, `packages/opencode-blackbox`, `packages/blackbox`, `packages/react-native`, `packages/web-record`, `packages/e2e`, and `packages/inject` in `release.yml` | Each package has the release version in npm |
+| These eleven packages are published | `packages/tracing`, `packages/langchain`, `packages/vercel-ai-sdk`, `packages/opencode-plugin`, `packages/pi`, `packages/opencode-blackbox`, `packages/blackbox`, `packages/react-native`, `packages/web-record`, `packages/e2e`, and `packages/injection` in `release.yml` | Each package has the release version in npm |
 | Dependent SDKs install the matching core SDK | `Set package versions` pins `@softprobe/tracing` to the release version; publish order starts with tracing | Published package metadata declares the same `@softprobe/tracing` version |
 | The browser session recorder ships as one package | `packages/web-record/package.json`; there is no `packages/web` workspace | `@softprobe/web-record` tarball and npm metadata exist; no `@softprobe/web` publish step exists |
 | An embedded OpenCode V2 host controls session capture | `observeOpenCodeV2` in `packages/opencode-plugin/src/v2.ts` and `SoftprobeClient` in `packages/tracing/src/client.ts` | The npm package exports the observer. A subagent shares the root session and links to its spawning tool, metadata-only capture omits content, and explicit unauthenticated HTTP ingest reaches the configured endpoint. |
@@ -36,7 +37,7 @@ Before tagging the first release with `@softprobe/inject`, complete its
 | `packages/react-native` | `@softprobe/react-native` | Yes |
 | `packages/web-record` | `@softprobe/web-record` | Yes |
 | `packages/e2e` | `@softprobe/e2e` | Yes |
-| `packages/inject` | `@softprobe/inject` | Yes, after `@softprobe/e2e` |
+| `packages/injection` | `@softprobe/injection` | Yes, after `@softprobe/e2e` |
 
 The former `packages/web` workspace was removed in PR #17. Do not restore it
 to the publish loop: the v0.1.8 workflow published the five-package set that
@@ -48,7 +49,7 @@ package.
 The Playwright entry point shares one trace ledger for bound browser
 and API POSTs. [The admission check](../../packages/e2e/test/integration/admission.test.ts)
 covers retries, redirects, stale context, protected markers and teardown.
-Tracing works without installing `@softprobe/inject`.
+Tracing works without installing `@softprobe/injection`.
 
 ### Shared web trace windows
 
@@ -67,7 +68,7 @@ one admission per POST. A restart with the same arguments retains the owner.
 
 ### Dependency injection
 
-[`@softprobe/inject`](../../packages/inject) verifies the response a service
+[`@softprobe/injection`](../../packages/injection) verifies the response a service
 received for a test request. The Node entry point works without browser or
 mobile packages. The adapters use `@softprobe/e2e` from the same release.
 The Playwright, web and native fixtures compare a selected response with

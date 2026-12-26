@@ -30,7 +30,7 @@ const env = app ? { ...process.env, XDG_CONFIG_HOME: tmp, SP_API_URL: app.endpoi
 assert(env.SP_TOKEN && env.SP_API_URL);
 function args(action, path = socket, module) {
   if (!sp) {
-    const entry = "import { main } from '@softprobe/inject/control'; await main()";
+    const entry = "import { main } from '@softprobe/injection/control'; await main()";
     return ["--input-type=module", "--eval", entry, "--", "driver", action, path, module ?? ""];
   }
   const flags = ["inject", action, "--socket", path];

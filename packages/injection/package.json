@@ -1,5 +1,5 @@
 {
-  "name": "@softprobe/inject",
+  "name": "@softprobe/injection",
   "version": "0.3.0",
   "description": "Choose dependency responses in Arex tests and verify delivery from Node, Playwright, web, mobile and Maestro",
   "type": "module",
@@ -90,7 +90,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/softprobe/softprobe-js.git",
-    "directory": "packages/inject"
+    "directory": "packages/injection"
   },
   "license": "MIT"
 }

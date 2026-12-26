@@ -17,8 +17,10 @@ TAG="v$VERSION"
       package in the release set.
 - [ ] `.github/workflows/release.yml` still lists the eleven packages in the
       feature map and has no extra publish target.
-- [ ] Before the first release with `@softprobe/inject`, complete the
+- [ ] Before the first release with `@softprobe/injection`, complete the
       [npm bootstrap and Trusted Publisher setup](../../README.md#release).
+      Verify the prerelease with `npm dist-tag ls @softprobe/injection`.
+      The first stable release will create the `latest` tag.
 - [ ] The intended merged `main` commit has been recorded as the tag target.
 
 Check that the tag does not exist and record the current `main` commit before
@@ -28,7 +30,7 @@ publishing:
 git ls-remote --tags origin "refs/tags/$TAG"
 git fetch origin main
 git log -1 --oneline origin/main
-for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/inject; do npm view "$package" versions --json; done
+for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/injection; do npm view "$package" versions --json; done
 ```
 
 The first command must print no tag ref. Review each package's version list
@@ -41,7 +43,7 @@ and confirm `VERSION` is unused before creating the release.
 - [ ] npm reports the new version for each of the eleven packages in the feature map.
 - [ ] Published dependent package metadata pins
       `@softprobe/tracing` to the same release version.
-- [ ] `@softprobe/inject` lists `@softprobe/e2e` at the release version and
+- [ ] `@softprobe/injection` lists `@softprobe/e2e` at the release version and
       keeps both `@softprobe/e2e` and `@playwright/test` optional.
 - [ ] The `@softprobe/web-record` tarball is available from npm and contains
       the package built from that tag.
@@ -56,8 +58,8 @@ gh release view "$TAG" --json tagName,isDraft,isPrerelease,targetCommitish
 git fetch origin --tags
 git rev-parse "$TAG^{commit}"
 gh run list --workflow release.yml --branch "$TAG" --limit 5
-for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/inject; do npm view "$package@$VERSION" version; done
-npm view "@softprobe/inject@$VERSION" peerDependencies peerDependenciesMeta --json
+for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/injection; do npm view "$package@$VERSION" version; done
+npm view "@softprobe/injection@$VERSION" peerDependencies peerDependenciesMeta --json
 npm view "@softprobe/web-record@$VERSION" dist.tarball dist.integrity dependencies --json
 ```
 

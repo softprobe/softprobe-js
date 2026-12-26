@@ -13,7 +13,7 @@ Each root gets a fresh traceparent. Preserve unrelated baggage and tracestate,
 reject conflicting context, never follow bound redirects and release only
 this attempt on stop. Use post for Playwright API requests since browser
 routing does not intercept them. An independent API client remains unbound.
-The tracking and callback APIs stay separate. Use [`@softprobe/inject`](../inject) to supply callbacks and verify delivery.
+The tracking and callback APIs stay separate. Use [`@softprobe/injection`](../injection) to supply callbacks and verify delivery.
 
 The classic suite exercises retries (S14, P15), API posts (C02–C08),
 concurrent owners (X01), forged baggage (X02) and browser reuse (X03).

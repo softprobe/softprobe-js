@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
-import { inject } from "@softprobe/inject/playwright";
+import { inject } from "@softprobe/injection/playwright";
 import { relay } from "../relay.ts";
 
 test.use({ serviceWorkers: "block" });

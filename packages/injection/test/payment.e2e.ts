@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@softprobe/e2e";
-import { inject } from "@softprobe/inject/web";
+import { inject } from "@softprobe/injection/web";
 
 test("a decline forbids ticket notification even when the screen agrees", async ({ app, browser, screen, trace }) => {
   const { root, live, payment, extraMail } = JSON.parse(readFileSync(new URL("./input.json", import.meta.url), "utf8"));
