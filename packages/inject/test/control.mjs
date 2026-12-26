@@ -9,8 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { relay } from "./relay.ts";
 
-assert(process.argv[2], "npm run control -- <compiled-sp>");
-const command = resolve(process.argv[2]);
+const sp = process.argv[2];
+const command = sp ? resolve(sp) : process.execPath;
 const tmp = mkdtempSync(join(tmpdir(), "sp-inject-"));
 const socket = join(tmp, "test.sock");
 const handlers = join(tmp, "handlers.mjs");
@@ -28,13 +28,24 @@ const json = live ? JSON.parse(readFileSync(process.argv[4], "utf8")) : { bookin
 const env = app ? { ...process.env, XDG_CONFIG_HOME: tmp, SP_API_URL: app.endpoint.url, SP_TOKEN: app.endpoint.token } :
   process.env;
 assert(env.SP_TOKEN && env.SP_API_URL);
+function args(action, path = socket, module) {
+  if (!sp) {
+    const entry = "import { main } from '@softprobe/inject/control'; await main()";
+    return ["--input-type=module", "--eval", entry, "--", "driver", action, path, module ?? ""];
+  }
+  const flags = ["inject", action, "--socket", path];
+  if (module) flags.push("--handlers", module);
+  else if (action !== "mcp") flags.push("--json");
+  return flags;
+}
+
 let target;
-const host = spawn(command, ["inject", "serve", "--handlers", handlers, "--socket", socket], {
+const host = spawn(command, args("serve", socket, handlers), {
   env, stdio: ["ignore", "pipe", "inherit"],
 });
 const client = new Client({ name: "driver-user", version: "1" });
 async function cli(action, input) {
-  const child = spawn(command, ["inject", action, "--socket", socket, "--json"], {
+  const child = spawn(command, args(action), {
     env: { PATH: process.env.PATH, HOME: tmp }, stdio: ["pipe", "pipe", "pipe"],
   });
   let text = "";
@@ -62,11 +73,11 @@ try {
     once(output, "line"), once(host, "exit").then(() => { throw new Error("Driver stopped before ready"); }),
   ]);
   assert(JSON.parse(ready[0]).ok, ready[0]);
-  const broken = spawn(command, ["inject", "serve", "--handlers", invalid, "--socket", join(tmp,"bad.sock")],
+  const broken = spawn(command, args("serve", join(tmp, "bad.sock"), invalid),
     { env, stdio: ["ignore", "ignore", "ignore"] });
   assert.equal((await once(broken, "exit"))[0], 1);
   if (app) assert.equal(app.controls.inspectGets, 0);
-  await client.connect(new StdioClientTransport({ command, args: ["inject", "mcp", "--socket", socket] }));
+  await client.connect(new StdioClientTransport({ command, args: args("mcp") }));
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(tool => tool.name).sort(),
     ["history", "inspect", "post", "start", "stop", "verify"].map(name => "inject_" + name));

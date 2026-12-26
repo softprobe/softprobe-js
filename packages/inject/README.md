@@ -42,11 +42,13 @@ They need no account, credentials, or other repositories.
 ```sh
 npm run typecheck -w @softprobe/inject
 npm test -w @softprobe/inject
+npm run control -w @softprobe/inject
 npx playwright install chromium
 npm run browser -w @softprobe/inject
 npm run web -w @softprobe/inject
 ```
 
+The control test exercises the local socket and MCP server directly.
 The web test verifies a declined payment, then rejects an unexpected
 notification even though the browser shows the same result.
 

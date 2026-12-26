@@ -116,7 +116,7 @@ async function serve(path: string, handlers?: string) {
     deadline(socket);
     let result;
     try {
-      const { action, input } = await read(socket);
+      const { action, input } = await read(socket.iterator({ destroyOnReturn: false }));
       result = await execute(action, input);
     } catch (error) { result = failure("inject", error); }
     socket.end(JSON.stringify(result));
