@@ -41,3 +41,10 @@ The former `packages/web` workspace was removed in PR #17. Do not restore it
 to the publish loop: the v0.1.8 workflow published the five-package set that
 existed then, then failed with `ENEEDAUTH` when it tried to publish the removed
 package.
+
+### Admitted browser requests
+
+The Playwright entry point shares one trace ledger for bound browser
+and API POSTs. [The admission check](../../packages/e2e/test/integration/admission.test.ts)
+covers retries, redirects, stale context, protected markers and teardown.
+Tracing-only consumers use the same package without a private driver.

@@ -82,9 +82,11 @@ test("X01, X03 and P15 share the trace ledger but isolate simultaneous contexts 
   await first.post(change, { bookingId: "same" });
   expect(new Set([...left.roots, ...right.roots].map(r => r.traceId)).size).toEqual(4);
   expect(hits.filter(h => h.baggage === undefined)).toHaveLength(1);
+  expect(hits.find(h => !h.baggage)?.["x-sp-inject-entry"]).toBeUndefined();
   for (const [owner, roots] of [[first, left.roots], [second, right.roots]] as const) {
     for (const r of roots) {
       const received = hits.find(h => h.traceparent === `00-${r.traceId}-${r.parentSpanId}-01`);
+      expect(received?.["x-sp-inject-entry"]).toBe("1");
       expect(received?.baggage).toContain("sp.session.id=" + owner.sessionId);
       expect(r.origin).toBe(origin);
       expect(r.method).toBe("POST");
@@ -97,6 +99,7 @@ test("X01, X03 and P15 share the trace ledger but isolate simultaneous contexts 
   await expect(first.post(path, {})).rejects.toThrow();
   await page.evaluate(p => fetch(p, { method: "POST" }), path);
   expect(hits.at(-1)?.baggage).toBeUndefined();
+  expect(hits.at(-1)?.["x-sp-inject-entry"]).toBeUndefined();
   const rebound = await start();
   expect(rebound.sessionId).not.toBe(first.sessionId);
   await rebound.stop();
@@ -120,6 +123,7 @@ test("X02 rejects copied keys, conflicting context, foreign destinations and red
     { tracestate: "sp=tid:abc" },
     { "sp-schedule-replay": "true" },
     { "x-sp-replay-sig": "other" },
+    { "x-sp-inject-entry": "1" },
     { "x-session-id": "other" },
     { "sp-session-id": "other" },
   ]) {
@@ -140,6 +144,7 @@ test("X02 rejects copied keys, conflicting context, foreign destinations and red
   expect(foreign).toHaveLength(1);
   expect(foreign[0]?.baggage).toBeUndefined();
   expect(foreign[0]?.traceparent).toBeUndefined();
+  expect(foreign[0]?.["x-sp-inject-entry"]).toBeUndefined();
   await attempt.stop();
   await context.close();
 });

@@ -41,7 +41,7 @@ export function boundPost(context: BrowserContext, method: string, url: string):
 
 function checkHeaders(headers: Record<string, string>): void {
   if ("traceparent" in headers || "sp-schedule-replay" in headers || "x-sp-replay-sig" in headers ||
-      "x-session-id" in headers || "sp-session-id" in headers ||
+      "x-sp-inject-entry" in headers || "x-session-id" in headers || "sp-session-id" in headers ||
       headers.tracestate?.split(",").some(member => /^sp\s*=/i.test(member.trim()))) {
     throw new Error("Conflicting trace context");
   }
@@ -91,7 +91,12 @@ export async function bindPlaywrightAttempt(
     if (stopping || ack.forType !== "ADMIT" || !Number.isSafeInteger(ack.sequence) || ack.sequence < 1) {
       throw new Error("Admission rejected");
     }
-    return { ...headers, traceparent: mintedTraceparent, baggage: mergeBaggageHeader(headers.baggage, sessionId)! };
+    return {
+      ...headers,
+      "x-sp-inject-entry": "1",
+      traceparent: mintedTraceparent,
+      baggage: mergeBaggageHeader(headers.baggage, sessionId)!,
+    };
   }
 
   // Header overrides on continue/fallback follow redirects. Fetch exactly one

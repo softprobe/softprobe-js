@@ -17,3 +17,11 @@ The tracking and callback APIs stay separate. See [#730](https://github.com/soft
 
 The classic suite exercises retries (S14, P15), API posts (C02–C08),
 concurrent owners (X01), forged baggage (X02) and browser reuse (X03).
+
+On each approved browser or API POST the adapter adds
+`X-SP-Inject-Entry: 1` after the authenticated admission response.
+The Java agent uses this marker to reject requests with stripped context.
+It grants no authority. The relay still checks the one-use trace, parent
+span, origin, method and path. Caller-supplied markers are rejected.
+Other traffic, redirects and requests after teardown carry no marker from
+the adapter.
