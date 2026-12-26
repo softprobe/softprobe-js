@@ -1,9 +1,10 @@
 # SDK release feature map
 
 The next GitHub Release publishes all eleven workspaces together.
-Before tagging the first release with `@softprobe/injection`, complete its
-[npm bootstrap](../../README.md#release). The registry check accepts a
-package with only a `bootstrap` tag and stops if the package is missing.
+The registry check accepts packages with a prerelease tag and stops if any
+package is missing. The [initial publish](../../README.md#release) of
+`@softprobe/injection` set both `bootstrap` and `latest` to `0.3.1-bootstrap.0`.
+Verify that the first stable release moves `latest` to its version.
 
 | User-visible result | Implementation | Evidence to check |
 | --- | --- | --- |

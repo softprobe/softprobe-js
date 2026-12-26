@@ -17,10 +17,10 @@ TAG="v$VERSION"
       package in the release set.
 - [ ] `.github/workflows/release.yml` still lists the eleven packages in the
       feature map and has no extra publish target.
-- [ ] Before the first release with `@softprobe/injection`, complete the
-      [npm bootstrap and Trusted Publisher setup](../../README.md#release).
-      Verify the prerelease with `npm dist-tag ls @softprobe/injection`.
-      The first stable release will create the `latest` tag.
+- [ ] Before the first stable release of `@softprobe/injection`, verify its
+      [Trusted Publisher setup](../../README.md#release). Run
+      `npm dist-tag ls @softprobe/injection` to confirm that the initial
+      publish set both `bootstrap` and `latest` to `0.3.1-bootstrap.0`.
 - [ ] The intended merged `main` commit has been recorded as the tag target.
 
 Check that the tag does not exist and record the current `main` commit before
@@ -41,6 +41,8 @@ and confirm `VERSION` is unused before creating the release.
 - [ ] The workflow run for the tag completed successfully.
 - [ ] The GitHub Release tag points to the intended merged `main` commit.
 - [ ] npm reports the new version for each of the eleven packages in the feature map.
+- [ ] After the first stable release, `npm dist-tag ls @softprobe/injection`
+      shows `latest` at the release version and `bootstrap` at `0.3.1-bootstrap.0`.
 - [ ] Published dependent package metadata pins
       `@softprobe/tracing` to the same release version.
 - [ ] `@softprobe/injection` lists `@softprobe/e2e` at the release version and

@@ -56,21 +56,12 @@ Requires a Trusted Publisher on **each** package pointing at this repo and
 workflow filename exactly `release.yml` (case-sensitive). Configurations
 created after 2026-05-20 must also allow the publish action.
 
-For the first `@softprobe/injection` publish, use a prerelease version and
-the `bootstrap` dist-tag. Set its optional `@softprobe/e2e` peer to the
-planned SDK release version. The current registry build of
-`@softprobe/e2e@0.3.0` lacks the required bindings. Configure Trusted
-Publishing before the first coordinated release.
-
-For example, run the following in a disposable checkout with `VERSION`
-set to the planned stable version, without the `v` prefix.
-
-```bash
-npm ci && npm run build
-cd packages/injection
-npm pkg set "version=${VERSION:?}-bootstrap.0" "peerDependencies.@softprobe/e2e=$VERSION"
-npm publish --tag bootstrap --access public --provenance=false
-```
+The [initial publish of `@softprobe/injection`](https://www.npmjs.com/package/@softprobe/injection/v/0.3.1-bootstrap.0)
+set both `bootstrap` and `latest` to `0.3.1-bootstrap.0`. Do not repeat the
+manual publish. Configure its Trusted Publisher for `softprobe/softprobe-js`
+and `release.yml` before the first stable release. Until then, build the
+[matching adapters](packages/injection#build-and-install) from source.
+The published `@softprobe/e2e@0.3.0` lacks the required bindings.
 
 When adding another **brand-new package** to the workspace, perform its first publish
 manually once from a workstation before cutting a GitHub release (npm Trusted
