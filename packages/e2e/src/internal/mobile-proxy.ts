@@ -11,6 +11,7 @@ import {
 import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { ConfigurationError } from "e2e/engine";
+import { admitEntry, checkHeaders, type Registration } from "./attempt.js";
 import type { SpanId, TraceId } from "../types.js";
 import type { BrowserAttemptLedger } from "./correlator.js";
 
@@ -30,6 +31,13 @@ export interface MobileProxyAttemptContext {
 
 export interface StartMobileProxyOptions extends MobileProxyAttemptContext {
   readonly upstreamOrigin: string;
+  readonly binding?: {
+    readonly prefix: string;
+    readonly paths: ReadonlySet<string>;
+    readonly startupPath: string;
+    readonly owner: Registration;
+    readonly onStartup: () => void;
+  };
   readonly rejectUnauthorized?: boolean | undefined;
 }
 
@@ -208,12 +216,31 @@ export async function startMobileProxy(
   const sockets = new Set<Socket>();
   let closePromise: Promise<void> | undefined;
 
-  const handleRequest = (req: IncomingMessage, res: ServerResponse): void => {
+  const { binding } = options;
+  let started = false;
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
     let targetUrl: URL;
     try {
-      targetUrl = buildTargetUrl(upstreamParsed, basePath, req.url);
+      let path = req.url;
+      if (binding) {
+        if (!path?.startsWith(binding.prefix + "/")) throw new Error("Unbound request");
+        path = path.slice(binding.prefix.length);
+      }
+      targetUrl = buildTargetUrl(upstreamParsed, basePath, path);
+      if (binding) {
+        checkHeaders(flattenIncomingHeaders(req.headers));
+        const allowed = method === "GET" ? targetUrl.pathname === binding.startupPath :
+          started && method === "POST" && binding.paths.has(targetUrl.pathname);
+        if (!allowed || targetUrl.origin !== binding.owner.origin || targetUrl.pathname !== path?.split("?")[0]) {
+          throw new Error("Unbound request");
+        }
+      }
     } catch (error) {
+      if (binding) {
+        res.writeHead(403).end();
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ error: "invalid_proxy_request_url", message }));
@@ -238,9 +265,15 @@ export async function startMobileProxy(
       req.headers,
       targetUrl.host,
       mintedTraceparent,
-      method === "OPTIONS" ? undefined : contextSnapshot.sessionId,
+      method === "OPTIONS" || (binding && method !== "POST") ? undefined : contextSnapshot.sessionId,
     );
 
+    if (binding && method === "POST") {
+      if (!mintedTraceparent || !recordOutcome.recorded) throw new Error("Missing fresh trace");
+      await admitEntry(binding.owner, targetUrl, recordOutcome.recorded);
+      if (closePromise || res.destroyed) return;
+      forwardHeaders["x-sp-inject-entry"] = "1";
+    }
     const requestFn = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
     const upstreamReq = requestFn(
       targetUrl,
@@ -261,6 +294,19 @@ export async function startMobileProxy(
             url: recordOutcome.recorded.url,
             status: statusCode,
           });
+        }
+        if (binding) {
+          if (statusCode >= 300 && statusCode < 400) {
+            upstreamRes.resume();
+            res.writeHead(403).end();
+            return;
+          }
+          if (method === "GET" && statusCode >= 200 && statusCode < 300) {
+            upstreamRes.once("end", () => {
+              started = true;
+              binding.onStartup();
+            });
+          }
         }
         const responseHeaders = { ...upstreamRes.headers };
         if (
@@ -303,7 +349,9 @@ export async function startMobileProxy(
     req.pipe(upstreamReq);
   };
 
-  const server: Server = createServer(handleRequest);
+  const server: Server = createServer((req, res) => {
+    handleRequest(req, res).catch(() => res.writeHead(403).end());
+  });
   server.on("connection", (socket: Socket) => {
     sockets.add(socket);
     socket.once("close", () => {

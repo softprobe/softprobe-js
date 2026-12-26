@@ -57,3 +57,10 @@ ledger, including inside a trace window. The [web integration
 test](../../packages/e2e/test/integration/headless-chromium.test.ts)
 checks the outbound trace ID and isolated cleanup. This public package
 has no dependency on a callback engine.
+
+### Reused mobile devices
+
+`@softprobe/e2e/mobile` supplies app launch arguments for one attempt.
+Run the mobile proxy tests to check startup, stale binding rejection and
+one admission per POST. A restart with the same arguments retains the owner.
+The tracing-only install needs no private driver.
