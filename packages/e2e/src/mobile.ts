@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { checkEntryPaths, type AttemptOptions } from "./internal/attempt.js";
 import {
   mobile,
   test as mobileBaseTest,
@@ -884,3 +886,65 @@ export const test = mobileBaseTest.extend<SoftprobeTestFixtures>({
 });
 
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+
+export interface MobileAttemptOptions extends AttemptOptions {
+  readonly platform: MobilePlatform;
+  readonly serial?: string;
+  readonly startupPath: string;
+}
+
+export async function bindMobileAttempt(options: MobileAttemptOptions) {
+  const { base, paths } = checkEntryPaths(options);
+  checkEntryPaths({ baseURL: options.baseURL, paths: [options.startupPath] });
+  const sessionId = randomUUID();
+  const owner = await options.register(sessionId);
+  const prefix = "/" + randomUUID();
+  let onStartup!: () => void;
+  const startup = new Promise<void>(resolve => { onStartup = resolve; });
+  let proxy: MobileProxyHandle | undefined;
+  let reverse: AdbReverseHandle | undefined;
+  let stopping: Promise<void> | undefined;
+
+  function stop(): Promise<void> {
+    return stopping ??= (async () => {
+      reverse?.cleanup();
+      await Promise.all([proxy?.close(), owner.close()]);
+    })();
+  }
+
+  try {
+    if (owner.sessionId !== sessionId || owner.origin !== base.origin) throw new Error("Wrong session or origin");
+    proxy = await startMobileProxy({
+      upstreamOrigin: base.origin,
+      sessionId,
+      ledger: activeMobileRuntime?.ledger ?? new BrowserAttemptLedger(),
+      binding: { owner, prefix, paths, startupPath: options.startupPath, onStartup },
+    });
+    if (options.platform === "android") reverse = setupAndroidAdbReverse({ port: proxy.port, serial: options.serial });
+    const proxyOrigin = proxy.proxyOrigin + prefix;
+    const launchArguments = buildMobileCorrelationLaunchArguments({
+      platform: options.platform, existingArgs: undefined, sessionId, proxyOrigin,
+      correlation: { mode: "proxy", upstreamOrigin: base.origin },
+    });
+    return {
+      sessionId, proxyOrigin, launchArguments, stop,
+      async ready(timeoutMs = 10_000) {
+        if (stopping) throw new Error("Mobile session closed");
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([startup, new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Mobile startup request missing")), timeoutMs);
+          })]);
+        } catch (error) {
+          await stop();
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}

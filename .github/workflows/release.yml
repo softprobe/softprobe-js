@@ -54,6 +54,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          npm pkg set "version=$VERSION" "peerDependencies.@softprobe/e2e=$VERSION" --prefix packages/injection
           npm pkg set "version=$VERSION" --prefix packages/tracing
           npm pkg set "version=$VERSION" --prefix packages/opencode-blackbox
           npm pkg set "version=$VERSION" --prefix packages/blackbox
@@ -89,11 +90,12 @@ jobs:
             packages/blackbox \
             packages/react-native \
             packages/web-record \
-            packages/e2e
+            packages/e2e \
+            packages/injection
           do
             pkg_name=$(node -p "require('./${dir}/package.json').name")
-            if ! view_out=$(npm view "${pkg_name}" version 2>&1); then
-              echo "::error::${pkg_name} (${dir}) failed registry lookup (${view_out}). If this package has never been published, OIDC Trusted Publishing requires an initial publish + Trusted Publisher setup on npmjs.com first. Bootstrap once with: npm ci && npm run build && (cd ${dir} && npm publish --access public --provenance=false)"
+            if ! view_out=$(npm dist-tag ls "${pkg_name}" 2>&1); then
+              echo "::error::${pkg_name} (${dir}) failed registry lookup (${view_out}). If this package has never been published, OIDC Trusted Publishing requires an initial publish + Trusted Publisher setup on npmjs.com first. Bootstrap once using the instructions for this package in README.md#release."
               missing=1
             fi
           done
@@ -117,7 +119,8 @@ jobs:
             packages/blackbox \
             packages/react-native \
             packages/web-record \
-            packages/e2e
+            packages/e2e \
+            packages/injection
           do
             pkg_name=$(node -p "require('./${dir}/package.json').name")
             published=$(npm view "${pkg_name}@${VERSION}" version 2>/dev/null || true)
@@ -146,7 +149,8 @@ jobs:
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
-            packages/e2e/package.json
+            packages/e2e/package.json \
+            packages/injection/package.json
 
           git fetch origin main
           git checkout -B main origin/main
@@ -161,10 +165,12 @@ jobs:
             packages/blackbox \
             packages/react-native \
             packages/web-record \
-            packages/e2e
+            packages/e2e \
+            packages/injection
           do
             npm pkg set "version=$VERSION" --prefix "$dir"
           done
+          npm pkg set "peerDependencies.@softprobe/e2e=$VERSION" --prefix packages/injection
           for dir in \
             packages/langchain \
             packages/vercel-ai-sdk \
@@ -185,7 +191,8 @@ jobs:
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
-            packages/e2e/package.json
+            packages/e2e/package.json \
+            packages/injection/package.json
           then
             echo "main already at version $VERSION"
             exit 0
@@ -201,6 +208,7 @@ jobs:
             packages/blackbox/package.json \
             packages/react-native/package.json \
             packages/web-record/package.json \
-            packages/e2e/package.json
+            packages/e2e/package.json \
+            packages/injection/package.json
           git commit -m "chore: sync package versions to ${VERSION}"
           git push origin main

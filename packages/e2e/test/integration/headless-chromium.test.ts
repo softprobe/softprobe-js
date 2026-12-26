@@ -752,6 +752,7 @@ export default {
         path.join(projectDir, "tests/header-and-invite.e2e.ts"),
         `import { z } from "zod";
 import {
+  bindWebAttempt,
   describe,
   expect,
   isTraceInstrumentationError,
@@ -767,6 +768,7 @@ const EmailSchema = z.object({
 describe("traceparent correlation and BlackboxSink verification", () => {
   test("preserves @softprobe/web-record traceparent without double-stamping and mints when absent", async ({
     app,
+    browser,
     screen,
     trace,
   }) => {
@@ -785,6 +787,21 @@ describe("traceparent correlation and BlackboxSink verification", () => {
     expect(sdkCall.traceId).toBe(sdkTraceId);
     expect(sdkCall.status).toBe(200);
 
+    let admitted;
+    let closed = 0;
+    const attempt = await bindWebAttempt(browser, {
+      baseURL: app.baseUrl, paths: ["/api/ping"],
+      async register(sessionId) {
+        return {
+          sessionId, origin: new URL(app.baseUrl).origin,
+          async admit(root) {
+            admitted = root.traceId;
+            return { forType: "ADMIT", sequence: 1 };
+          },
+          async close() { closed++; },
+        };
+      },
+    });
     const mintedWindow = await trace.window(async () => {
       await app.open("/without-web-record");
       await screen.getByRole("button", "Send plain ping").tap();
@@ -797,6 +814,10 @@ describe("traceparent correlation and BlackboxSink verification", () => {
       url: /\\/v1\\/account\\/invite\\/submit$/,
     });
     expect(mintedCall.traceId).not.toBe(sdkTraceId);
+    expect(mintedCall.traceId).toBe(admitted);
+    await attempt.stop();
+    await attempt.stop();
+    expect(closed).toBe(1);
     const mintedStatus = await screen.getByRole("status").textContent();
     expect(mintedStatus).toBe(\`Minted \${mintedCall.traceId}\`);
   });

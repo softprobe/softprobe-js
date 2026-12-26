@@ -1,0 +1,5 @@
+appId: org.softprobe.payment
+---
+- assertVisible: Pay
+- tapOn: Pay
+- assertVisible: ${EXPECTED}

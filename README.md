@@ -1,6 +1,6 @@
 # softprobe-js
 
-TypeScript/Node SDKs for [Softprobe](https://softprobe.ai) LLM observability.
+TypeScript/Node SDKs for [Softprobe](https://softprobe.ai) observability and testing.
 
 This repository is part of the Softprobe Blackbox ecosystem alongside public sibling repositories [`softprobe/blackbox`](https://github.com/softprobe/blackbox) and [`softprobe/thelake`](https://github.com/softprobe/thelake). Language-neutral telemetry contracts live in [Blackbox’s Explorer source](https://github.com/softprobe/blackbox/tree/main/explorer/contracts).
 
@@ -18,6 +18,7 @@ This repository is part of the Softprobe Blackbox ecosystem alongside public sib
 | [`@softprobe/react-native`](packages/react-native) | React Native and Expo telemetry and semantic action capture |
 | [`@softprobe/web-record`](packages/web-record) | Browser session recording (rrweb → OTLP) |
 | [`@softprobe/e2e`](packages/e2e) | Browser and mobile end-to-end testing SDK |
+| [`@softprobe/injection`](packages/injection) | Node test driver for Arex dependency responses and delivery verification |
 
 ## Examples
 
@@ -31,6 +32,9 @@ Python: [`softprobe/softprobe-py` examples](https://github.com/softprobe/softpro
 See [`examples/README.md`](examples/README.md). Docs: [LangChain install](https://docs.softprobe.ai/en/agent-qa/langchain).
 
 ## Develop
+
+Use Node.js 24.15 or later for the workspace tests. See the [injection quickstart](packages/injection)
+to build and install the driver with its matching test adapters from source.
 
 ```bash
 npm install
@@ -52,7 +56,14 @@ Requires a Trusted Publisher on **each** package pointing at this repo and
 workflow filename exactly `release.yml` (case-sensitive). Configurations
 created after 2026-05-20 must also allow the publish action.
 
-When adding a **brand-new package** to the workspace, perform its first publish
+The [initial publish of `@softprobe/injection`](https://www.npmjs.com/package/@softprobe/injection/v/0.3.1-bootstrap.0)
+set both `bootstrap` and `latest` to `0.3.1-bootstrap.0`. Do not repeat the
+manual publish. Configure its Trusted Publisher for `softprobe/softprobe-js`
+and `release.yml` before the first stable release. Until then, build the
+[matching adapters](packages/injection#build-and-install) from source.
+The published `@softprobe/e2e@0.3.0` lacks the required bindings.
+
+When adding another **brand-new package** to the workspace, perform its first publish
 manually once from a workstation before cutting a GitHub release (npm Trusted
 Publishing cannot be configured until the package exists on npm, and
 `publishConfig.provenance` blocks local publishes unless explicitly bypassed):
