@@ -17,6 +17,8 @@ import {
   BrowserAttemptLedger,
   buildApiRoutePatterns,
 } from "./internal/correlator.js";
+import { boundPost, traceLedgers } from "./internal/playwright-attempt.js";
+export { bindPlaywrightAttempt, type AttemptOptions, type PlaywrightAttempt, type RootAdmission } from "./internal/playwright-attempt.js";
 import type { TraceSink } from "./internal/sink-shared.js";
 import { createLedgerTriggerSource } from "./internal/trigger-source.js";
 import type {
@@ -68,6 +70,7 @@ export async function createPlaywrightTraceScope(
 
   const routeHandler = async (route: Route): Promise<void> => {
     const request = route.request();
+    if (boundPost(context, request.method(), request.url())) return route.fallback();
     const headers = request.headers();
     const outcome = ledger.recordRequest({
       method: request.method(),
@@ -90,6 +93,7 @@ export async function createPlaywrightTraceScope(
     await context.route(pattern, routeHandler);
   }
 
+  traceLedgers.set(context, ledger);
   let cachedSink: TraceSink | undefined;
   const resolveSink = (): TraceSink => {
     cachedSink ??= buildSinkFromResolved(metadata.rawOptions, env ?? process.env);
@@ -108,6 +112,7 @@ export async function createPlaywrightTraceScope(
     trace,
     async dispose(): Promise<void> {
       abortController.abort();
+      if (traceLedgers.get(context) === ledger) traceLedgers.delete(context);
       for (const pattern of patterns) {
         await context.unroute(pattern, routeHandler).catch(() => undefined);
       }

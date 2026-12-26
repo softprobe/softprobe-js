@@ -1,0 +1,19 @@
+# Admitted Playwright requests
+
+Use bindPlaywrightAttempt from the Playwright entry point in a context
+created with serviceWorkers set to block. Pass the authenticated origin,
+exact entry paths and a registration callback. Registration receives a
+fresh attempt UUID and returns the session's admission and close operations.
+The relay client owns generation and deadlines. Send its ADMIT payload and
+wait for the matching ACK before dispatch. Admission failure aborts the
+request. Registration, browser routing and teardown are context scoped.
+
+POSTs to those exact paths and attempt.post share the existing trace ledger.
+Each root gets a fresh traceparent. Preserve unrelated baggage and tracestate,
+reject conflicting context, never follow bound redirects and release only
+this attempt on stop. Use post for Playwright API requests since browser
+routing does not intercept them. An independent API client remains unbound.
+The tracking and callback APIs stay separate. See [#730](https://github.com/softprobe/dev/issues/730).
+
+The classic suite exercises retries (S14, P15), API posts (C02–C08),
+concurrent owners (X01), forged baggage (X02) and browser reuse (X03).
