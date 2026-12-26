@@ -3,27 +3,8 @@ import type { APIResponse, BrowserContext, Route } from "@playwright/test";
 import { BrowserAttemptLedger } from "./correlator.js";
 import { mergeBaggageHeader } from "./mobile-proxy.js";
 
-export interface RootAdmission {
-  readonly traceId: string;
-  readonly parentSpanId: string;
-  readonly origin: string;
-  readonly method: "POST";
-  readonly path: string;
-}
-
-/** The authenticated relay client checks the envelope, generation, deadline and RPC identity. */
-interface Registration {
-  readonly sessionId: string;
-  readonly origin: string;
-  admit(root: RootAdmission): Promise<{ forType: "ADMIT"; sequence: number }>;
-  close(): Promise<void>;
-}
-
-export interface AttemptOptions {
-  readonly baseURL: string;
-  readonly paths: readonly string[];
-  register(sessionId: string): Promise<Registration>;
-}
+import type { AttemptOptions, Registration } from "./attempt.js";
+export type { AttemptOptions, RootAdmission } from "./attempt.js";
 
 export interface PlaywrightAttempt {
   readonly sessionId: string;

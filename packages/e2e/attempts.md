@@ -25,3 +25,12 @@ It grants no authority. The relay still checks the one-use trace, parent
 span, origin, method and path. Caller-supplied markers are rejected.
 Other traffic, redirects and requests after teardown carry no marker from
 the adapter.
+
+## Web engine
+
+In an `@softprobe/e2e` test, call `bindWebAttempt(browser, options)`
+before `app.open()`. It uses the current web engine context and shared
+trace ledger. Wrap `screen` actions in `trace.window(...)` and compare
+the resulting outbound HTTP trace ID with the admitted trace. Release
+the attempt in `finally`. The fixture releases remaining bindings at
+teardown. This API accepts the same options as the Playwright binder.
