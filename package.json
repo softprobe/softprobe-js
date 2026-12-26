@@ -6,13 +6,13 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=20"
+    "node": "^22.22.3 || >=24.8.0"
   },
   "scripts": {
-    "build": "npm run build -w @softprobe/tracing && npm run build -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e",
-    "test": "npm run test -w @softprobe/tracing && npm run test -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e",
-    "typecheck": "npm run typecheck -w @softprobe/tracing && npm run typecheck -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e",
-    "lint": "npm run lint -w @softprobe/tracing && npm run lint -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e"
+    "build": "npm run build -w @softprobe/tracing && npm run build -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e -w @softprobe/inject",
+    "test": "npm run test -w @softprobe/tracing && npm run test -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e -w @softprobe/inject",
+    "typecheck": "npm run typecheck -w @softprobe/tracing && npm run typecheck -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e -w @softprobe/inject",
+    "lint": "npm run lint -w @softprobe/tracing && npm run lint -w @softprobe/langchain -w @softprobe/vercel-ai-sdk -w @softprobe/pi -w @softprobe/opencode-plugin -w @softprobe/opencode-blackbox -w @softprobe/web-record -w @softprobe/react-native -w @softprobe/blackbox -w @softprobe/e2e -w @softprobe/inject"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

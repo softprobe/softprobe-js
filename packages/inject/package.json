@@ -1,0 +1,96 @@
+{
+  "name": "@softprobe/inject",
+  "version": "0.3.0",
+  "description": "Choose dependency responses in Arex tests and verify delivery from Node, Playwright, web, mobile and Maestro",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "import": "./dist/playwright.js",
+      "default": "./dist/playwright.js"
+    },
+    "./wire": {
+      "types": "./dist/wire.d.ts",
+      "import": "./dist/wire.js"
+    },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./control": "./dist/control.js",
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.js",
+      "default": "./dist/web.js"
+    },
+    "./mobile": {
+      "types": "./dist/mobile.d.ts",
+      "import": "./dist/mobile.js",
+      "default": "./dist/mobile.js"
+    },
+    "./maestro": {
+      "types": "./dist/maestro.d.ts",
+      "import": "./dist/maestro.js",
+      "default": "./dist/maestro.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts && playwright test test/worker.spec.ts --reporter=line",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "lint": "tsc --noEmit",
+    "control": "node test/control.mjs",
+    "browser": "playwright test test/suite/attempt.spec.ts --reporter=line && node test/owners.mjs",
+    "web": "node test/web.mjs",
+    "mobile": "node test/mobile/device.mjs",
+    "maestro": "node test/mobile/companion.mjs",
+    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.50.0",
+    "@softprobe/e2e": "0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@softprobe/e2e": {
+      "optional": true
+    },
+    "@playwright/test": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "typescript": "~5.9.3",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@softprobe/e2e": "*",
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.2",
+    "e2e": "^0.25.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/softprobe/softprobe-js.git",
+    "directory": "packages/inject"
+  },
+  "license": "MIT"
+}

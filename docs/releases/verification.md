@@ -15,8 +15,10 @@ TAG="v$VERSION"
 - [ ] The release commit is on `main`; its required checks passed.
 - [ ] The requested version is absent from GitHub tags/releases and from every
       package in the release set.
-- [ ] `.github/workflows/release.yml` still lists the ten packages in the
+- [ ] `.github/workflows/release.yml` still lists the eleven packages in the
       feature map and has no extra publish target.
+- [ ] Before the first release with `@softprobe/inject`, complete the
+      [npm bootstrap and Trusted Publisher setup](../../README.md#release).
 - [ ] The intended merged `main` commit has been recorded as the tag target.
 
 Check that the tag does not exist and record the current `main` commit before
@@ -26,7 +28,7 @@ publishing:
 git ls-remote --tags origin "refs/tags/$TAG"
 git fetch origin main
 git log -1 --oneline origin/main
-for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e; do npm view "$package" versions --json; done
+for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/inject; do npm view "$package" versions --json; done
 ```
 
 The first command must print no tag ref. Review each package's version list
@@ -36,13 +38,15 @@ and confirm `VERSION` is unused before creating the release.
 
 - [ ] The workflow run for the tag completed successfully.
 - [ ] The GitHub Release tag points to the intended merged `main` commit.
-- [ ] npm reports the new version for each of the ten packages in the feature map.
+- [ ] npm reports the new version for each of the eleven packages in the feature map.
 - [ ] Published dependent package metadata pins
       `@softprobe/tracing` to the same release version.
+- [ ] `@softprobe/inject` lists `@softprobe/e2e` at the release version and
+      keeps both `@softprobe/e2e` and `@playwright/test` optional.
 - [ ] The `@softprobe/web-record` tarball is available from npm and contains
       the package built from that tag.
 - [ ] The release workflow's version-sync commit is present on `main`, with all
-      ten manifests at the release version and the configured tracing
+      eleven manifests at the release version and the configured tracing
       dependencies set back to `*`.
 
 Check the run and registry after it completes:
@@ -52,13 +56,14 @@ gh release view "$TAG" --json tagName,isDraft,isPrerelease,targetCommitish
 git fetch origin --tags
 git rev-parse "$TAG^{commit}"
 gh run list --workflow release.yml --branch "$TAG" --limit 5
-for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e; do npm view "$package@$VERSION" version; done
+for package in @softprobe/tracing @softprobe/langchain @softprobe/vercel-ai-sdk @softprobe/opencode-plugin @softprobe/pi @softprobe/opencode-blackbox @softprobe/blackbox @softprobe/react-native @softprobe/web-record @softprobe/e2e @softprobe/inject; do npm view "$package@$VERSION" version; done
+npm view "@softprobe/inject@$VERSION" peerDependencies peerDependenciesMeta --json
 npm view "@softprobe/web-record@$VERSION" dist.tarball dist.integrity dependencies --json
 ```
 
 Use the successful workflow URL from `gh run list` to inspect the publish and
 version-sync logs. Confirm the `main` sync commit in that run, then inspect
-the five `package.json` files at `origin/main` for the matching version and
+the eleven `package.json` files at `origin/main` for the matching version and
 the dependent packages' `@softprobe/tracing` range `*`.
 
 ## If publishing fails

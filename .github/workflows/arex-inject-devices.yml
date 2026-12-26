@@ -1,0 +1,71 @@
+name: Arex Inject devices
+
+on:
+  pull_request:
+    paths:
+      - 'packages/e2e/src/internal/mobile-proxy.ts'
+      - 'packages/e2e/src/mobile.ts'
+      - 'packages/inject/src/mobile.ts'
+      - 'packages/inject/src/maestro.ts'
+      - 'packages/inject/test/mobile/**'
+      - '.github/workflows/arex-inject-devices.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: packages/inject
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: "1"
+      E2E_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the driver and adapters
+        working-directory: .
+        run: |
+          npm ci --no-audit --no-fund -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject
+          npm run build -w @softprobe/tracing -w @softprobe/e2e -w @softprobe/inject
+      - name: Install Maestro
+        run: |
+          curl -fsSL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.1/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
+          echo "54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/maestro.zip"
+          chmod +x "$RUNNER_TEMP/maestro/bin/maestro"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+      - name: Free hosted runner space for the Android userdata partition
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf -- /usr/share/dotnet /usr/local/.ghcup
+          df -h "$RUNNER_TEMP"
+      - name: Reuse one Android emulator
+        if: runner.os == 'Linux'
+        run: bash test/mobile/android-ci.sh
+      - name: Reuse one iOS simulator
+        if: runner.os == 'macOS'
+        run: |
+          id="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for key, group in devices.items() if "iOS-18" in key for d in group if d["name"].startswith("iPhone")))')"
+          xcrun simctl bootstatus "$id" -b
+          bash test/mobile/install.sh ios "$id"
+          npm run mobile -- ios "$id"

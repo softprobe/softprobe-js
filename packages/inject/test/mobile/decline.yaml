@@ -1,0 +1,11 @@
+appId: org.softprobe.payment
+---
+- launchApp:
+    arguments:
+      api_base_url: ${AREX_BASE_URL}
+      API_BASE_URL: ${AREX_BASE_URL}
+      ENTRY: /pay
+      PAYMENT: e30=
+- runScript: ready.js
+- tapOn: Pay
+- assertVisible: Declined
