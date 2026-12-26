@@ -34,3 +34,13 @@ trace ledger. Wrap `screen` actions in `trace.window(...)` and compare
 the resulting outbound HTTP trace ID with the admitted trace. Release
 the attempt in `finally`. The fixture releases remaining bindings at
 teardown. This API accepts the same options as the Playwright binder.
+
+## Native attempts
+
+`bindMobileAttempt` from `@softprobe/e2e/mobile` assigns a fresh loopback URL
+for a compatible test build. Use `launchArguments` in `device.openApp` on
+iOS and Android. The app must append its paths to the complete supplied URL.
+A successful GET on the declared startup path resolves `ready()`. Wait for
+it before tapping. Reuse the arguments to restart during the same attempt.
+Call `stop()` in teardown to revoke the registration and release ADB reverse.
+A later attempt rejects requests addressed to the previous URL.
