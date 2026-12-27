@@ -29,8 +29,6 @@ async function fixture(t: test.TestContext) {
         peers.set(msg.sessionId, socket);
         assert.equal(msg.payload.sampleDigests.fare, digest({ total: 100 }));
         socket.send(encode({ ...reply, type: "READY", payload: { targets: msg.payload.targets } }));
-      } else if (msg.type === "ADMIT") {
-        socket.send(encode({ ...reply, type: "ACK", payload: { forType: "ADMIT", sequence: 1 } }));
       } else if (msg.type === "SEAL") {
         socket.send(encode({ ...reply, type: "DRAINED", payload: { verdict: "COMPLETE" } }));
       } else if (msg.type === "CLOSE") {
@@ -55,7 +53,7 @@ async function fixture(t: test.TestContext) {
     decide.deadlineMs = Date.now() + 10000;
     const { entry, call, traceId } = decide.payload;
     decide.payload.requestDigest = digest({ entry, call });
-    await channel.admit({ traceId, parentSpanId: "2".repeat(16), origin: "https://app.test",
+    decide.payload.replayId = channel.dispatch({ traceId, origin: "https://app.test",
       method: "POST", path: "/search" });
     async function send(frame: Frame) {
       const next = once(peer, "message");
@@ -78,17 +76,17 @@ test("separate workers can share a trace without sharing decisions, retries or r
       const retry = await send({ ...decide, requestId: "retry-" + i });
       assert.deepEqual(retry.payload, first.payload);
     }
-    const { selectedDigest, traceId, callId } = first.payload;
+    const { selectedDigest, traceId, replayId, callId } = first.payload;
     const receipt = { ...decide, type: "RECEIPT", requestId: "receipt",
-      payload: { traceId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: status } } as const;
+      payload: { traceId, replayId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: status } } as const;
     assert.equal((await send(receipt)).type, "ACK");
     assert.equal((await send(receipt)).type, "ACK");
     assert.equal((await send({ ...decide, type: "ENTRY_END", requestId: "end",
-      payload: { traceId, service: "ota", spanId: "4".repeat(16), gap: false, pending: 0 } })).type, "ACK");
+      payload: { traceId, replayId, service: "ota", spanId: "4".repeat(16), gap: false, pending: 0 } })).type, "ACK");
     assert.equal(await channel.seal(), "COMPLETE");
     await channel.close();
     await channel.close();
-    assert.deepEqual(channel.history(), [{ traceId, sessionId, callId, selectedDigest,
+    assert.deepEqual(channel.history(), [{ traceId, replayId, sessionId, callId, selectedDigest,
       deliveredDigest: selectedDigest, operation: "search", outcome: status, attempt: 1 }]);
   }));
   assert.equal(count(), 2);
@@ -98,6 +96,23 @@ test("a positive relay verdict cannot conceal lost native or entry receipts", as
   const { session } = await fixture(t);
   const { channel, send, decide } = await session(200);
   await send(decide);
+  assert.equal(await channel.seal(), "INVALID");
+  await channel.close();
+});
+
+test("a receipt from another replay cannot be covered by a locally complete entry", async t => {
+  const { session } = await fixture(t);
+  const { channel, send, decide } = await session(200);
+  const expected = decide.payload.replayId;
+  decide.payload.replayId = "7".repeat(32);
+  const result = await send(decide);
+  assert(result.type === "DECISION");
+  const { traceId, replayId, callId, selectedDigest } = result.payload;
+  assert.equal((await send({ ...decide, type: "RECEIPT", requestId: "native", payload: {
+    traceId, replayId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: 200,
+  } })).type, "ACK");
+  assert.equal((await send({ ...decide, type: "ENTRY_END", requestId: "end",
+    payload: { traceId, replayId: expected, service: "ota", spanId: "4".repeat(16), gap: false, pending: 0 } })).type, "ACK");
   assert.equal(await channel.seal(), "INVALID");
   await channel.close();
 });
@@ -134,9 +149,10 @@ test("killing an owner never hands its calls to a different process", { timeout:
     const worker = fork(new URL("./channel-worker.ts", import.meta.url),
       ["http://127.0.0.1:" + port, sessionId, String(status)], { execArgv: [] });
     t.after(() => { worker.kill(); });
-    await once(worker, "message");
+    const [replayId] = await once(worker, "message");
     const peer = peers.get(sessionId)!;
     const frame = invocation();
+    frame.payload.replayId = replayId;
     const { entry, call } = frame.payload;
     frame.payload.requestDigest = digest({ entry, call });
     frame.sessionId = sessionId;
@@ -169,22 +185,64 @@ test("an unresolved delivery blocks the next attempt and conflicting evidence in
     const { channel, send, decide } = await session(200);
     const first = await send(decide);
     assert(first.type === "DECISION");
-    const { traceId, callId, selectedDigest } = first.payload;
+    const { traceId, replayId, callId, selectedDigest } = first.payload;
     const competing = structuredClone(decide);
     competing.payload.call.id = "new";
     competing.requestId = "next";
     competing.payload.requestDigest = digest({ entry: competing.payload.entry, call: competing.payload.call });
     const receipt = { ...decide, requestId: "native", type: "RECEIPT", payload: {
-      traceId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: 200,
+      traceId, replayId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: 200,
     } } as const;
     if (conflict === "duplicate") assert.equal((await send(receipt)).type, "ACK");
     const reply = await send(conflict === "concurrent" ? competing :
       conflict === "terminal gap" ? { ...decide, type: "ENTRY_END", requestId: "end",
-        payload: { traceId, service: "ota", spanId: "4".repeat(16), pending: 0, gap: true } } :
+        payload: { traceId, replayId, service: "ota", spanId: "4".repeat(16), pending: 0, gap: true } } :
         { ...receipt, payload: { ...receipt.payload, deliveredDigest: "5".repeat(64) } });
     assert.equal(reply.type, "ERROR");
     await assert.rejects(channel.seal());
     await channel.close();
   }
   assert.equal(count(), 4);
+});
+
+test("dispatch is local, and seal compares root IDs even when their counts agree", async t => {
+  const { session, requests } = await fixture(t);
+  const { channel, send, decide } = await session(200);
+  const { traceId, replayId } = decide.payload;
+  assert.match(replayId, /^(?!0{32}$)[0-9a-f]{32}$/);
+  assert.notEqual(replayId, traceId);
+  assert.deepEqual(requests.map(item => item.type), ["REGISTER"]);
+  const extra = "9".repeat(32);
+  const end = await send({ ...decide, requestId: "extra", type: "ENTRY_END",
+    payload: { replayId: extra, traceId, service: "ota", spanId: "4".repeat(16), gap: false, pending: 0 } });
+  assert.equal(end.type, "ACK");
+  assert.equal(await channel.seal(), "INVALID");
+  assert.deepEqual(requests.find(item => item.type === "SEAL")?.payload, { replayIds: [replayId] });
+  assert.throws(() => channel.dispatch({ traceId, origin: channel.origin, method: "POST", path: "/search" }));
+  await channel.close();
+});
+
+test("the same logical call ID in two executions gets two decisions", async t => {
+  const { session, count } = await fixture(t);
+  const { channel, send, decide } = await session(200);
+  for (const index of [1, 2]) {
+    if (index === 2) {
+      decide.payload.traceId = "2".repeat(32);
+      decide.payload.replayId = channel.dispatch({ traceId: decide.payload.traceId, origin: channel.origin,
+        method: "POST", path: "/search" });
+      decide.requestId = "second";
+    }
+    const response = await send(decide);
+    assert(response.type === "DECISION");
+    const { traceId, replayId, callId, selectedDigest } = response.payload;
+    assert.equal(replayId, decide.payload.replayId);
+    assert.equal((await send({ ...decide, requestId: "receipt" + index, type: "RECEIPT",
+      payload: { traceId, replayId, callId, selectedDigest, deliveredDigest: selectedDigest, outcome: 200 } })).type, "ACK");
+    assert.equal((await send({ ...decide, requestId: "end" + index, type: "ENTRY_END",
+      payload: { replayId, traceId, service: "ota", spanId: "4".repeat(16), gap: false, pending: 0 } })).type, "ACK");
+  }
+  assert.equal(count(), 2);
+  assert.equal(await channel.seal(), "COMPLETE");
+  assert.deepEqual(channel.history().map(row => row.attempt), [1, 2]);
+  await channel.close();
 });

@@ -11,7 +11,7 @@ import {
 import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { ConfigurationError } from "e2e/engine";
-import { admitEntry, checkHeaders, type Registration } from "./attempt.js";
+import { replayTracestate, checkHeaders, type Registration } from "./attempt.js";
 import type { SpanId, TraceId } from "../types.js";
 import type { BrowserAttemptLedger } from "./correlator.js";
 
@@ -270,9 +270,8 @@ export async function startMobileProxy(
 
     if (binding && method === "POST") {
       if (!mintedTraceparent || !recordOutcome.recorded) throw new Error("Missing fresh trace");
-      await admitEntry(binding.owner, targetUrl, recordOutcome.recorded);
+      forwardHeaders.tracestate = replayTracestate(binding.owner, targetUrl, recordOutcome.recorded.traceId, flatHeaders.tracestate);
       if (closePromise || res.destroyed) return;
-      forwardHeaders["x-sp-inject-entry"] = "1";
     }
     const requestFn = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
     const upstreamReq = requestFn(

@@ -27,6 +27,7 @@ export type Call = {
 export type Context<Operation extends string> = {
   sessionId: string;
   traceId: string;
+  replayId: string;
   entry: { service: string; method: string; path: string; query: Record<string, string>; headers: Record<string, string> };
   operation: Operation;
   call: Call;
@@ -47,6 +48,7 @@ export type ExpectedAttempt<Operation extends string> = {
 export type Delivery<Operation extends string> = {
   sessionId: string;
   traceId: string;
+  replayId: string;
   callId: string;
   operation: Operation;
   attempt: number;

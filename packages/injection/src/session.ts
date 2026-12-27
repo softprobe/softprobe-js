@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { checkSuite, type Handler } from "./callback.ts";
-import { connect, type Admission } from "./channel.ts";
+import { connect, type RootRequest } from "./channel.ts";
 import { credentials, inspect, pin, resolveTargets, type Deployment } from "./catalog.ts";
 import type { Delivery, ExpectedAttempt, Target } from "./contract.ts";
 export type * from "./contract.ts";
 export type { Catalog, Deployment, Operation } from "./catalog.ts";
-export type { Admission } from "./channel.ts";
+export type { RootRequest } from "./channel.ts";
 
 export interface StartOptions<Op extends string> extends Deployment, Handler<Op> {
   targets: Partial<Record<Op, Target>>;
@@ -56,9 +56,10 @@ export async function prepare<Op extends string>(input: StartOptions<Op>) {
     let active = false;
     let checked = false;
     let stopTask: Promise<void> | undefined;
-    function admit(root: Admission) {
+    function dispatch(root: RootRequest) {
+      const id = owner.dispatch(root);
       active = true;
-      return owner.admit(root);
+      return id;
     }
     async function verify(expected: ExpectedAttempt<Op>[]) {
       if (checked || stopTask) throw new VerificationError("INVALID", "session already sealed");
@@ -83,7 +84,7 @@ export async function prepare<Op extends string>(input: StartOptions<Op>) {
         if (errors.length) throw new AggregateError(errors, "Injection teardown failed");
       })();
     }
-    return { sessionId, origin: owner.origin, admit, history: owner.history, verify, stop };
+    return { sessionId, origin: owner.origin, dispatch, history: owner.history, verify, stop };
   }
   return { paths: Object.values(operations).map(op => op.entry), register };
 }

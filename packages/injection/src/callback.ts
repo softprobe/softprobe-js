@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import type { Context, Decision, Json } from "./contract.ts";
-import { contextFor, Rejection, RequestLedger, select, type Frame } from "./wire.ts";
+import { callKey, contextFor, Rejection, RequestLedger, select, type Frame } from "./wire.ts";
 
 export interface Handler<Operation extends string> {
   samples?: Record<string, Json>;
@@ -64,10 +64,11 @@ export class CallbackEngine<Operation extends string> {
   }
 
   decide(frame: Invocation, nowMs: number): Selection {
-    const { call, operation } = frame.payload;
+    const { call, operation, replayId } = frame.payload;
+    const key = callKey(replayId, call.id);
     if (!this.handle) throw new Rejection("OWNER_UNREACHABLE", "sessionId");
     if (this.ledger.accept(frame, nowMs) === "duplicate") {
-      const prior = this.decisions.get(call.id);
+      const prior = this.decisions.get(key);
       if (!prior) throw new Rejection("HANDLER_ERROR", "handle");
       return prior;
     }
@@ -81,7 +82,7 @@ export class CallbackEngine<Operation extends string> {
         throw new Rejection("HANDLER_ERROR", "handle");
       }
       const selection = { ...select(result), attempt };
-      this.decisions.set(call.id, selection);
+      this.decisions.set(key, selection);
       return selection;
     } catch {
       throw new Rejection("HANDLER_ERROR", "handle");
