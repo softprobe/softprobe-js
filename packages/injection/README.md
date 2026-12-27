@@ -133,9 +133,10 @@ for entry requests. The runner stops the binding before reporting success.
 Use `onStart(run)` to retain the session ID or save `run.history()` after
 cleanup. Use `beforeStep(step, run)` to check side effects before a retry.
 Inside `verify(run, { page })`, call `await run.verify(expected)` once.
-The flow rejects early, missing, or failed verification even if the callback catches the failure. For a negative
-control, `await run.verifyFailure(expected, exactMessage)` requires a
-`FAIL` verdict with that exact message and returns the observed receipts.
+The flow rejects early, missing, or failed verification even if the callback
+catches the failure. For a negative control, pass a nonblank string as
+`exactMessage` to `await run.verifyFailure(expected, exactMessage)`. It returns
+the observed receipts only for a `FAIL` verdict with that exact message.
 An invalid session or a successful verification fails this control.
 
 ## Runner-independent sessions

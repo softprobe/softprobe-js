@@ -71,6 +71,14 @@ test("Uwright rejects missing, swallowed and unawaited checks and validates exac
         ...options, async onStart(run) { await run.verify([]); }, verify() {},
       })(input)).rejects.toThrow("call run.verify inside the verify callback");
       await expect(check(() => {})).rejects.toThrow("missing run.verify");
+      for (const args of [[[]], [[], "   "], [[], 42]]) {
+        await expect(check(async run => {
+          await Reflect.apply(run.verifyFailure, run, args);
+        })).rejects.toThrow("nonblank failure message");
+      }
+      await expect(check(async run => {
+        try { await Reflect.apply(run.verifyFailure, run, [[]]); } catch {}
+      })).rejects.toThrow("missing run.verify");
       await expect(check(async run => {
         await run.post(target.entry, {});
         await run.verify([]).catch(() => {});

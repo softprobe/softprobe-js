@@ -79,4 +79,5 @@ the delivery receipt and reject missing or unexpected deliveries.
 binds the Uwright browser context before navigation. The scenario chooses
 responses synchronously and checks delivery receipts before the flow passes.
 The browser fixture covers retries with fresh trace IDs, missing or failed
-verification, expected failures, and cleanup after a failed start.
+verification, exact failure messages, and cleanup after a failed start.
+Negative controls reject missing, blank or non-string messages.

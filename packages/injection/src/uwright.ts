@@ -62,7 +62,12 @@ export function arex<Op extends string>({ onStart, beforeStep, verify, ...option
     const run: FlowRun<Op> = {
       ...session,
       verify: expected => check(expected),
-      verifyFailure: (expected, message) => check(expected, message),
+      verifyFailure(expected, message) {
+        if (typeof message !== "string" || !message.trim()) {
+          throw new VerificationError("INVALID", "run.verifyFailure requires a nonblank failure message");
+        }
+        return check(expected, message);
+      },
     };
     try {
       await onStart?.(run);
