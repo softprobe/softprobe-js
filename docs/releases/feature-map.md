@@ -61,6 +61,15 @@ test](../../packages/e2e/test/integration/headless-chromium.test.ts)
 checks the outbound trace ID and isolated cleanup. This public package
 has no dependency on a callback engine.
 
+### Uwright browser journeys
+
+[`@softprobe/injection/uwright`](../../packages/injection/README.md#uwright)
+binds the Uwright browser context before navigation. The scenario chooses
+responses synchronously and checks delivery receipts before the flow passes.
+The browser fixture covers retries with fresh trace IDs, missing or failed
+verification, exact failure messages, and cleanup after a failed start.
+Negative controls reject missing, blank or non-string messages.
+
 ### Reused mobile devices
 
 `@softprobe/e2e/mobile` supplies app launch arguments for one attempt.
@@ -74,10 +83,3 @@ received for a test request. The Node entry point works without browser or
 mobile packages. The adapters use `@softprobe/e2e` from the same release.
 The Playwright, web and native fixtures compare a selected response with
 the delivery receipt and reject missing or unexpected deliveries.
-
-[`@softprobe/injection/uwright`](../../packages/injection/README.md#uwright)
-binds the Uwright browser context before navigation. The scenario chooses
-responses synchronously and checks delivery receipts before the flow passes.
-The browser fixture covers retries with fresh trace IDs, missing or failed
-verification, exact failure messages, and cleanup after a failed start.
-Negative controls reject missing, blank or non-string messages.
