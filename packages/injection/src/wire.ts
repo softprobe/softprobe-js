@@ -4,7 +4,7 @@ import type { Call, Context, Decision, Json } from "./contract.ts";
 
 const codes = [
   "UNSUPPORTED_VERSION", "INVALID_FRAME", "STALE_OWNER", "OWNER_UNREACHABLE", "ID_CONFLICT",
-  "DEADLINE_EXCEEDED", "DIGEST_MISMATCH", "UNADMITTED_TRACE", "HANDLER_ERROR",
+  "DEADLINE_EXCEEDED", "DIGEST_MISMATCH", "HANDLER_ERROR",
 ] as const;
 type Code = typeof codes[number];
 
@@ -96,13 +96,12 @@ const headers: Check<Record<string, string>> = (v, path) => {
   return obj;
 };
 
-function url(origin: boolean): Check<string> {
-  return (v, path) => {
-    if (typeof v !== "string" || !/^https?:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?$/.test(v)) invalid(path);
-    if (!URL.canParse(v) || (origin && v.indexOf("/", v.indexOf("//") + 2) !== -1)) invalid(path);
-    return v;
-  };
-}
+const url: Check<string> = (v, path) => {
+  if (typeof v !== "string" || !/^https?:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?$/.test(v) || !URL.canParse(v)) {
+    invalid(path);
+  }
+  return v;
+};
 
 const target = shape({ entry: route, service: name, path: route });
 const targets = (v: unknown, path: string) => {
@@ -111,7 +110,7 @@ const targets = (v: unknown, path: string) => {
   return map;
 };
 const callFields = {
-  id: name, spanId: span, client: name, method, url: url(false), headers, present: list(name),
+  id: name, spanId: span, client: name, method, url, headers, present: list(name),
   bodyState: oneOf("json", "absent", "unsupported", "truncated", "redacted"),
 };
 
@@ -170,25 +169,27 @@ const payloads = {
     planDigest: digest, sampleDigests: dictionary(digest), ttlMs: integer(1),
   }),
   READY: shape({ targets }),
-  ADMIT: shape({ traceId, parentSpanId: span, origin: url(true), method, path: route }),
   DECIDE: shape({
-    traceId, operation: name, requestDigest: digest, budgetMs: integer(1),
+    replayId: traceId, traceId, operation: name, requestDigest: digest, budgetMs: integer(1),
     entry: shape({ service: name, method, path: route, query: strings, headers }), call,
   }),
-  DECISION: shape({ traceId, callId: name, decision, selectedDigest: digest }),
+  DECISION: shape({ replayId: traceId, traceId, callId: name, decision, selectedDigest: digest }),
   RECEIPT: shape({
-    traceId, callId: name, selectedDigest: digest,
+    replayId: traceId, traceId, callId: name, selectedDigest: digest,
     outcome: (v, path) => typeof v === "number" ? status(v, path) : oneOf("timeout", "blocked", "error")(v, path),
     deliveredDigest: (v, path) => v === null ? null : digest(v, path),
   }),
   ENTRY_END: shape({
-    traceId, service: name, spanId: span, pending: integer(0),
+    replayId: traceId, traceId, service: name, spanId: span, pending: integer(0),
     gap: (v, path) => typeof v === "boolean" ? v : invalid(path),
   }),
-  ACK: (v: unknown, path: string) => object(v, path).forType === "ADMIT"
-    ? shape({ forType: oneOf("ADMIT"), sequence: integer(1) })(v, path)
-    : shape({ forType: oneOf("RECEIPT", "ENTRY_END") })(v, path),
-  SEAL: shape({ lastSequence: integer(0) }),
+  ACK: shape({ forType: oneOf("RECEIPT", "ENTRY_END") }),
+  SEAL: shape({
+    replayIds: (value, path) => {
+      const ids = list(traceId)(value, path);
+      return ids.length === new Set(ids).size ? ids : invalid(path);
+    },
+  }),
   DRAINED: shape({ verdict: oneOf("COMPLETE", "FAIL", "INVALID") }),
   CLOSE: shape({}),
   REVOKED: shape({}),
@@ -207,16 +208,16 @@ export type Frame = {
   } & (K extends "REGISTER" ? { generation?: never } : { generation: number })
 }[Type];
 
-/** Project an already admitted, validated invocation into a handler-local context. */
+/** Project a validated invocation into a handler-local context. */
 export function contextFor(
   frame: Extract<Frame, { type: "DECIDE" }>,
   attempt: number,
   samples: Readonly<Record<string, Json>> = {},
 ): Context<string> {
   integer(1)(attempt, "attempt");
-  const { traceId, operation, entry, call } = structuredClone(frame.payload);
+  const { replayId, traceId, operation, entry, call } = structuredClone(frame.payload);
   return {
-    sessionId: frame.sessionId, traceId, operation, attempt, entry,
+    sessionId: frame.sessionId, replayId, traceId, operation, attempt, entry,
     call: { ...call, json: "json" in call ? call.json : undefined },
     sample(name) {
       if (!Object.hasOwn(samples, name)) throw new Rejection("HANDLER_ERROR", "sample");
@@ -255,6 +256,10 @@ export function encode(frame: Frame): string {
   return encoded;
 }
 
+export function callKey(replayId: string, callId: string): string {
+  return replayId + ":" + callId;
+}
+
 /** One instance per authenticated socket generation. Never share across sessions. */
 export class RequestLedger {
   private readonly sessionId: string;
@@ -269,7 +274,7 @@ export class RequestLedger {
   }
 
   accept(frame: Frame, nowMs: number): "new" | "duplicate" {
-    if (!["ADMIT", "DECIDE", "RECEIPT", "ENTRY_END", "SEAL", "CLOSE"].includes(frame.type)) invalid("type");
+    if (!["DECIDE", "RECEIPT", "ENTRY_END", "SEAL", "CLOSE"].includes(frame.type)) invalid("type");
     if (this.closed) throw new Rejection("OWNER_UNREACHABLE", "sessionId");
     if (this.sessionId !== frame.sessionId) throw new Rejection("STALE_OWNER", "sessionId");
     if (this.generation !== frame.generation) throw new Rejection("STALE_OWNER", "generation");
@@ -283,7 +288,7 @@ export class RequestLedger {
     let duplicate = false;
     if (frame.type === "DECIDE" || frame.type === "RECEIPT") {
       const id = frame.type === "DECIDE" ? frame.payload.call.id : frame.payload.callId;
-      const key = frame.type + ":" + id;
+      const key = frame.type + ":" + callKey(frame.payload.replayId, id);
       const facts = structuredClone(frame.payload);
       if ("budgetMs" in facts) Reflect.deleteProperty(facts, "budgetMs");
       duplicate = this.calls.has(key);

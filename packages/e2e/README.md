@@ -72,7 +72,7 @@ test("verifies backend outbound HTTP call", async ({ page, trace }) => {
 });
 ```
 
-## Admitted HTTP attempts
+## Replay-marked HTTP attempts
 
 For an isolated test deployment with an authenticated relay client, see
 [how to bind a Playwright attempt](https://github.com/softprobe/softprobe-js/blob/main/packages/e2e/attempts.md).

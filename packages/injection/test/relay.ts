@@ -36,7 +36,6 @@ export async function relay(t?: Pick<TestContext, "after">) {
   };
   ws.on("connection", (socket, request) => {
     if (request.headers.authorization !== "Bearer " + endpoint.token) return socket.terminate();
-    let sequence = 0;
     socket.on("message", data => {
       const frame = decode(data.toString());
       requests.push(frame);
@@ -50,8 +49,6 @@ export async function relay(t?: Pick<TestContext, "after">) {
           controls.requirePair = false;
           for (const release of waiting.splice(0)) release();
         }
-      } else if (frame.type === "ADMIT") {
-        socket.send(encode({ ...reply, type: "ACK", payload: { forType: "ADMIT", sequence: ++sequence } }));
       } else if (frame.type === "SEAL") {
         socket.send(encode({ ...reply, type: "DRAINED", payload: { verdict: "COMPLETE" } }));
       } else if (frame.type === "CLOSE") {
@@ -61,7 +58,7 @@ export async function relay(t?: Pick<TestContext, "after">) {
     });
   });
 
-  async function submit(sessionId: string, traceId: string) {
+  async function submit(sessionId: string, traceId: string, replayId: string) {
     const peer = peers.get(sessionId);
     if (!peer) throw new Error("Missing peer");
     async function send(frame: Frame) {
@@ -73,6 +70,7 @@ export async function relay(t?: Pick<TestContext, "after">) {
     frame.sessionId = sessionId;
     frame.deadlineMs = Date.now() + 10_000;
     frame.payload.traceId = traceId;
+    frame.payload.replayId = replayId;
     frame.payload.entry.path = target.entry;
     let status = 500;
     for (const op of operations.slice(0, controls.extraMail ? 2 : 1)) {
@@ -95,12 +93,12 @@ export async function relay(t?: Pick<TestContext, "after">) {
       }
       if (!controls.omitReceipt) {
         const ack = await send({ ...frame, type: "RECEIPT", requestId: randomUUID(),
-          payload: { traceId, callId, outcome, selectedDigest, deliveredDigest: selectedDigest } });
+          payload: { traceId, replayId, callId, outcome, selectedDigest, deliveredDigest: selectedDigest } });
         if (ack.type !== "ACK") throw new Error("Receipt rejected");
       }
     }
     await send({ ...frame, type: "ENTRY_END", requestId: randomUUID(),
-      payload: { traceId, service: "ota", spanId: "a".repeat(16), pending: 0, gap: false } });
+      payload: { traceId, replayId, service: "ota", spanId: "a".repeat(16), pending: 0, gap: false } });
     return status;
   }
 
@@ -119,9 +117,10 @@ export async function relay(t?: Pick<TestContext, "after">) {
     if (url === target.entry) {
       const sessionId = /sp\.session\.id=([^,;]+)/.exec(String(headers.baggage))?.[1];
       const traceId = String(headers.traceparent).split("-")[1];
-      if (!sessionId || !traceId || headers["x-sp-inject-entry"] !== "1") return response.writeHead(403).end("{}");
+      const replay = /^sp=mode:replay;tid:([a-f0-9]{32});rid:([a-f0-9]{32})(,|$)/.exec(String(headers.tracestate));
+      if (!sessionId || !traceId || !replay?.[2] || replay[1] !== traceId) return response.writeHead(403).end("{}");
       try {
-        const status = await submit(sessionId, traceId);
+        const status = await submit(sessionId, traceId, replay[2]);
         response.end(JSON.stringify({ status, traceId, sessionId }));
       } catch { response.writeHead(500).end("{}"); }
       return;

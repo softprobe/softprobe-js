@@ -45,11 +45,11 @@ to the publish loop: the v0.1.8 workflow published the five-package set that
 existed then, then failed with `ENEEDAUTH` when it tried to publish the removed
 package.
 
-### Admitted browser requests
+### Replay-marked browser requests
 
 The Playwright entry point shares one trace ledger for bound browser
-and API POSTs. [The admission check](../../packages/e2e/test/integration/admission.test.ts)
-covers retries, redirects, stale context, protected markers and teardown.
+and API POSTs. [The replay check](../../packages/e2e/test/integration/replay.test.ts)
+covers retries, redirects, conflicting context, W3C propagation and teardown.
 Tracing works without installing `@softprobe/injection`.
 
 ### Shared web trace windows
@@ -66,15 +66,18 @@ has no dependency on a callback engine.
 [`@softprobe/injection/uwright`](../../packages/injection/README.md#uwright)
 binds the Uwright browser context before navigation. The scenario chooses
 responses synchronously and checks delivery receipts before the flow passes.
-The browser fixture covers retries with fresh trace IDs, missing or failed
-verification, exact failure messages, and cleanup after a failed start.
+The [browser fixture](../../packages/injection/test/suite/uwright.spec.ts)
+retries a failed payment in one session. Each submission gets a fresh trace
+and replay ID. Verification reconciles both replay IDs with the completed
+requests and their delivery receipts. The fixture also checks missing or
+failed verification, exact failure messages and cleanup after a failed start.
 Negative controls reject missing, blank or non-string messages.
 
 ### Reused mobile devices
 
 `@softprobe/e2e/mobile` supplies app launch arguments for one attempt.
 Run the mobile proxy tests to check startup, stale binding rejection and
-one admission per POST. A restart with the same arguments retains the owner.
+a fresh replay ID per bound POST. A restart with the same arguments retains the owner.
 
 ### Dependency injection
 
@@ -83,3 +86,5 @@ received for a test request. The Node entry point works without browser or
 mobile packages. The adapters use `@softprobe/e2e` from the same release.
 The Playwright, web and native fixtures compare a selected response with
 the delivery receipt and reject missing or unexpected deliveries.
+[Session checks](../../packages/injection/test/channel.test.ts) verify a single registration,
+per-request replay IDs and reconciliation of dispatched roots at seal time.

@@ -16,7 +16,7 @@ async function start<Op extends string>(input: MobileOptions<Op>) {
     startupPath: input.startupPath,
     async register(sessionId) {
       run = await prepared.register(sessionId);
-      return { sessionId, origin: run.origin, admit: run.admit, close: run.stop };
+      return { sessionId, origin: run.origin, dispatch: run.dispatch, close: run.stop };
     },
   });
   if (!run) {

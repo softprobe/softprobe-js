@@ -787,16 +787,16 @@ describe("traceparent correlation and BlackboxSink verification", () => {
     expect(sdkCall.traceId).toBe(sdkTraceId);
     expect(sdkCall.status).toBe(200);
 
-    let admitted;
+    let dispatched;
     let closed = 0;
     const attempt = await bindWebAttempt(browser, {
       baseURL: app.baseUrl, paths: ["/api/ping"],
       async register(sessionId) {
         return {
           sessionId, origin: new URL(app.baseUrl).origin,
-          async admit(root) {
-            admitted = root.traceId;
-            return { forType: "ADMIT", sequence: 1 };
+          dispatch(root) {
+            dispatched = root.traceId;
+            return "1".repeat(32);
           },
           async close() { closed++; },
         };
@@ -814,7 +814,7 @@ describe("traceparent correlation and BlackboxSink verification", () => {
       url: /\\/v1\\/account\\/invite\\/submit$/,
     });
     expect(mintedCall.traceId).not.toBe(sdkTraceId);
-    expect(mintedCall.traceId).toBe(admitted);
+    expect(mintedCall.traceId).toBe(dispatched);
     await attempt.stop();
     await attempt.stop();
     expect(closed).toBe(1);

@@ -1,8 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser } from "@playwright/test";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { bindPlaywrightAttempt, createPlaywrightTraceScope, type RootAdmission } from "../../src/playwright.js";
+import { bindPlaywrightAttempt, createPlaywrightTraceScope, type RootRequest } from "../../src/playwright.js";
 
 const hits: IncomingHttpHeaders[] = [];
 const foreign: IncomingHttpHeaders[] = [];
@@ -42,16 +43,16 @@ afterAll(async () => {
 });
 
 function registration() {
-  const roots: RootAdmission[] = [];
+  const roots: RootRequest[] = [];
   let closed = 0;
   return {
     roots, get closed() { return closed; },
     async register(sessionId: string) {
       return {
         sessionId, origin,
-        async admit(root: RootAdmission) {
+        dispatch(root: RootRequest) {
           roots.push(root);
-          return { forType: "ADMIT" as const, sequence: roots.length };
+          return randomBytes(16).toString("hex");
         },
         async close() { closed++; },
       };
@@ -74,7 +75,7 @@ test("X01, X03 and P15 share the trace ledger but isolate simultaneous contexts 
   await expect(start()).rejects.toThrow();
   expect(first.sessionId).not.toEqual(second.sessionId);
   await Promise.all([
-    page.evaluate(p => fetch(p, { method: "POST", headers: { baggage: "color=blue", tracestate: "acme=1" } }).then(r => r.text()), path),
+    page.evaluate(p => fetch(p, { method: "POST", headers: { baggage: "color=blue", tracestate: "acme=1", "x-session-id": "user" } }).then(r => r.text()), path),
     first.post(change, { bookingId: "same" }),
     second.post(path, { bookingId: "same" }),
     fetch(origin + path, { method: "POST" }),
@@ -82,24 +83,28 @@ test("X01, X03 and P15 share the trace ledger but isolate simultaneous contexts 
   await first.post(change, { bookingId: "same" });
   expect(new Set([...left.roots, ...right.roots].map(r => r.traceId)).size).toEqual(4);
   expect(hits.filter(h => h.baggage === undefined)).toHaveLength(1);
-  expect(hits.find(h => !h.baggage)?.["x-sp-inject-entry"]).toBeUndefined();
+  expect(hits.find(h => !h.baggage)?.tracestate).toBeUndefined();
+  expect(new Set(hits.map(h => h.tracestate?.split("rid:")[1]?.split(",")[0]).filter(Boolean)).size).toBe(4);
   for (const [owner, roots] of [[first, left.roots], [second, right.roots]] as const) {
     for (const r of roots) {
-      const received = hits.find(h => h.traceparent === `00-${r.traceId}-${r.parentSpanId}-01`);
-      expect(received?.["x-sp-inject-entry"]).toBe("1");
+      const received = hits.find(h => h.traceparent?.startsWith(`00-${r.traceId}-`));
+      expect(received?.traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+      expect(received?.tracestate).toMatch(new RegExp(`^sp=mode:replay;tid:${r.traceId};rid:[0-9a-f]{32}(,acme=1)?$`));
       expect(received?.baggage).toContain("sp.session.id=" + owner.sessionId);
       expect(r.origin).toBe(origin);
       expect(r.method).toBe("POST");
     }
   }
-  expect(hits.find(h => h.tracestate === "acme=1")?.baggage).toBe("color=blue,sp.session.id=" + first.sessionId);
+  const vendor = hits.find(h => h.tracestate?.endsWith(",acme=1"));
+  expect(vendor?.["x-session-id"]).toBe("user");
+  expect(vendor?.baggage).toBe("color=blue,sp.session.id=" + first.sessionId);
   await first.stop();
   await first.stop();
   expect(left.closed).toBe(1);
   await expect(first.post(path, {})).rejects.toThrow();
   await page.evaluate(p => fetch(p, { method: "POST" }), path);
   expect(hits.at(-1)?.baggage).toBeUndefined();
-  expect(hits.at(-1)?.["x-sp-inject-entry"]).toBeUndefined();
+  expect(hits.at(-1)?.tracestate).toBeUndefined();
   const rebound = await start();
   expect(rebound.sessionId).not.toBe(first.sessionId);
   await rebound.stop();
@@ -123,9 +128,6 @@ test("X02 rejects copied keys, conflicting context, foreign destinations and red
     { tracestate: "sp=tid:abc" },
     { "sp-schedule-replay": "true" },
     { "x-sp-replay-sig": "other" },
-    { "x-sp-inject-entry": "1" },
-    { "x-session-id": "other" },
-    { "sp-session-id": "other" },
   ]) {
     const outcome = await page.evaluate(({ p, h }) =>
       fetch(p, { method: "POST", headers: h }).then(() => "sent", () => "blocked"), { p: path, h: headers });
@@ -144,34 +146,28 @@ test("X02 rejects copied keys, conflicting context, foreign destinations and red
   expect(foreign).toHaveLength(1);
   expect(foreign[0]?.baggage).toBeUndefined();
   expect(foreign[0]?.traceparent).toBeUndefined();
-  expect(foreign[0]?.["x-sp-inject-entry"]).toBeUndefined();
+  expect(foreign[0]?.tracestate).toBeUndefined();
   await attempt.stop();
   await context.close();
 });
 
-test("an in-flight admission cannot release a request after stop", async () => {
+test("a request cannot leave the browser if its owner stops during dispatch", async () => {
   hits.length = 0;
   const context = await browser.newContext({ serviceWorkers: "block" });
-  const started = Promise.withResolvers<void>();
-  const ack = Promise.withResolvers<{ forType: "ADMIT"; sequence: number }>();
   const attempt = await bindPlaywrightAttempt(context, {
     baseURL: origin, paths: [path],
     register: async sessionId => ({
       sessionId, origin, close: async () => {},
-      admit() { started.resolve(); return ack.promise; },
+      dispatch() { void attempt.stop(); return "1".repeat(32); },
     }),
   });
-  const pending = attempt.post(path, {});
-  await started.promise;
-  expect(hits).toHaveLength(0);
+  await expect(attempt.post(path, {})).rejects.toThrow("Inactive request");
   await attempt.stop();
-  ack.resolve({ forType: "ADMIT", sequence: 1 });
-  await expect(pending).rejects.toThrow();
   expect(hits).toHaveLength(0);
   await context.close();
 });
 
-test("registration rollback and rejected ACKs leave the browser and API unbound", async () => {
+test("registration rollback and invalid replay IDs leave the browser and API unbound", async () => {
   hits.length = 0;
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
@@ -186,11 +182,11 @@ test("registration rollback and rejected ACKs leave the browser and API unbound"
     baseURL: origin, paths: [path],
     register: async id => ({
       ...await owner.register(id),
-      admit: async () => ({ forType: "ADMIT", sequence: 0 }),
+      dispatch: () => "0".repeat(32),
     }),
   });
   const trace = await createPlaywrightTraceScope(context, { baseUrl: origin });
-  await expect(attempt.post(path, {})).rejects.toThrow("Admission rejected");
+  await expect(attempt.post(path, {})).rejects.toThrow("Invalid replay ID");
   const outcome = await page.evaluate(p =>
     fetch(p, { method: "POST" }).then(() => "sent", () => "blocked"), path);
   expect(outcome).toBe("blocked");

@@ -18,7 +18,7 @@ import {
   buildApiRoutePatterns,
 } from "./internal/correlator.js";
 import { boundPost, traceLedgers } from "./internal/playwright-attempt.js";
-export { bindPlaywrightAttempt, type AttemptOptions, type PlaywrightAttempt, type RootAdmission } from "./internal/playwright-attempt.js";
+export { bindPlaywrightAttempt, type AttemptOptions, type PlaywrightAttempt, type RootRequest } from "./internal/playwright-attempt.js";
 import type { TraceSink } from "./internal/sink-shared.js";
 import { createLedgerTriggerSource } from "./internal/trigger-source.js";
 import type {

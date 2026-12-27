@@ -4,7 +4,7 @@ import { relay } from "../relay.ts";
 
 test.use({ serviceWorkers: "block" });
 
-test("Uwright binds the existing page, observes a retry, and releases ownership", async ({ context, page }) => {
+test("Uwright reconciles both replay IDs on retry and isolates the next run", async ({ context, page }) => {
   const app = await relay();
   const { endpoint, baseURL, target } = app;
   const flow = "retry.flow.md";
@@ -28,13 +28,20 @@ test("Uwright binds the existing page, observes a retry, and releases ownership"
         { operation: "authorize", outcome: 200, attempt: 2 },
       ]);
       expect(first!.traceId).not.toBe(retry!.traceId);
+      expect(first!.replayId).not.toBe(retry!.replayId);
+      expect(app.requests.filter(frame => frame.type === "REGISTER")).toMatchObject([
+        { sessionId: run.sessionId },
+      ]);
+      expect(app.requests.filter(frame => frame.type === "SEAL")).toMatchObject([
+        { sessionId: run.sessionId, payload: { replayIds: [first!.replayId, retry!.replayId] } },
+      ]);
     },
   });
+  const submit = () => page.evaluate(path => fetch(path, { method: "POST" }).then(r => r.json()), target.entry);
   try {
     const hooks = await start(input);
     try {
       await page.goto(baseURL);
-      const submit = () => page.evaluate(path => fetch(path, { method: "POST" }).then(r => r.json()), target.entry);
       expect(await submit()).toMatchObject({ sessionId: owner!.sessionId, status: 503 });
       await hooks.beforeStep({ flow, page, source: flow, line: 6, index: 2, section: "steps",
         text: "Retry payment.", kind: "action", id: flow + ":6" });
@@ -44,8 +51,21 @@ test("Uwright binds the existing page, observes a retry, and releases ownership"
       await hooks.stop();
     }
     await hooks.stop();
-    expect(owner!.history()).toHaveLength(2);
+    const previous = owner!;
     expect(app.requests.at(-1)?.type).toBe("CLOSE");
+
+    const next = await start(input);
+    try {
+      expect(owner!.sessionId).not.toBe(previous.sessionId);
+      expect(await submit()).toMatchObject({ sessionId: owner!.sessionId, status: 503 });
+      app.controls.omitReceipt = true;
+      expect(await submit()).toMatchObject({ sessionId: owner!.sessionId, status: 200 });
+      await expect(next.verify({ page })).rejects.toMatchObject({ verdict: "INVALID" });
+      expect(owner!.history()).toMatchObject([{ attempt: 1, outcome: 503 }]);
+      expect(previous.history()).toHaveLength(2);
+    } finally {
+      await next.stop();
+    }
   } finally { app.close(); }
 });
 

@@ -11,7 +11,7 @@ export async function bindSession<Op extends string>(input: StartOptions<Op>,
     paths: prepared.paths,
     async register(sessionId) {
       run = await prepared.register(sessionId);
-      return { sessionId, origin: run.origin, admit: run.admit, close: run.stop };
+      return { sessionId, origin: run.origin, dispatch: run.dispatch, close: run.stop };
     },
   });
   if (!run) {
