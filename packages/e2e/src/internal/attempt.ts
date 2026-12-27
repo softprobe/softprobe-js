@@ -1,6 +1,5 @@
-export interface RootAdmission {
+export interface RootRequest {
   readonly traceId: string;
-  readonly parentSpanId: string;
   readonly origin: string;
   readonly method: "POST";
   readonly path: string;
@@ -10,7 +9,7 @@ export interface RootAdmission {
 export interface Registration {
   readonly sessionId: string;
   readonly origin: string;
-  admit(root: RootAdmission): Promise<{ forType: "ADMIT"; sequence: number }>;
+  dispatch(root: RootRequest): string;
   close(): Promise<void>;
 }
 
@@ -32,7 +31,6 @@ export interface WebAttempt {
 
 export function checkHeaders(headers: Record<string, string>): void {
   if ("traceparent" in headers || "sp-schedule-replay" in headers || "x-sp-replay-sig" in headers ||
-      "x-sp-inject-entry" in headers || "x-session-id" in headers || "sp-session-id" in headers ||
       headers.tracestate?.split(",").some(member => /^sp\s*=/i.test(member.trim()))) {
     throw new Error("Conflicting trace context");
   }
@@ -55,16 +53,9 @@ export function checkEntryPaths(options: Pick<AttemptOptions, "baseURL" | "paths
   return { base, paths };
 }
 
-export async function admitEntry(
-  owner: Registration,
-  url: URL,
-  recorded: { traceId: string; spanId: string },
-) {
-  const ack = await owner.admit({
-    traceId: recorded.traceId, parentSpanId: recorded.spanId,
-    origin: url.origin, method: "POST", path: url.pathname,
-  });
-  if (ack.forType !== "ADMIT" || !Number.isSafeInteger(ack.sequence) || ack.sequence < 1) {
-    throw new Error("Admission rejected");
-  }
+export function replayTracestate(owner: Registration, url: URL, traceId: string, previous?: string): string {
+  const replayId = owner.dispatch({ traceId, origin: url.origin, method: "POST", path: url.pathname });
+  if (!/^(?!0{32}$)[0-9a-f]{32}$/.test(replayId)) throw new Error("Invalid replay ID");
+  const state = `sp=mode:replay;tid:${traceId};rid:${replayId}`;
+  return previous ? state + "," + previous : state;
 }

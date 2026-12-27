@@ -106,7 +106,8 @@ const run = await inject.start({
   handle(ctx) { return ctx.reply(401, { code: "UNAUTHORIZED" }); },
 });
 try {
-  // The transport must await run.admit(root) before each entry request.
+  // The transport calls run.dispatch({ traceId, origin, method: "POST", path }) locally
+  // and sends the returned replay ID in tracestate alongside the trace ID.
   await submitSearch(run);
   await run.verify([{ operation: "search", outcome: 401 }]);
 } finally {
@@ -148,8 +149,7 @@ its directory and Node support for its syntax.
 
 A session has a two-minute registration lease. The host retains that
 session for one additional minute so failed tests can still fetch history.
-An action has a 15-second HTTP budget plus the ten-second admission
-budget. Each local socket waits at most 25 seconds between messages.
+An action has a 15-second HTTP budget. Each local socket waits at most 25 seconds between messages.
 
 ## Web tests
 
@@ -234,8 +234,14 @@ and checks a fresh launch.
 
 The worker opens one WebSocket at `/api/ws/inject/v1` on the configured
 Arex backend. It sends the driver bearer token only to that endpoint. The
-backend assigns a generation with READY. Each ADMIT must receive an ACK
-before the test sends the request. The worker checks the exact entry, call
+backend assigns a generation with READY. The transport uses a fresh trace ID
+and records a fresh replay ID with `run.dispatch` for each first-party root.
+It sends `traceparent: 00-T-P-01`, `tracestate: sp=mode:replay;tid:T;rid:R`
+and `baggage: sp.session.id=S`. Here T, P, R and S represent the trace ID,
+parent span ID, replay ID and session ID. Only the session identifies the
+registered owner. Dispatch needs no round trip to the relay.
+
+The worker checks the exact entry, call
 URL, client, request digest and active owner before calling the handler.
 
 The relay and driver compute the plan digest over UTF-8 JSON with keys in
@@ -243,7 +249,9 @@ the order `targets`, `capabilities`, `sampleDigests`. Use compact JSON for
 the request digest with keys `entry` and `call`. Keep the property order on
 the wire. The worker sends only the sample digests in the plan.
 
-The relay confirms native deliveries and entry completion before DRAINED.
+The driver sends the set of dispatched replay IDs in SEAL. The relay checks
+those IDs against the observed roots and confirms native deliveries and entry
+completion before DRAINED.
 Both sides reject missing receipts, mismatched digests and late work.
 A disconnected driver cannot resume the old attempt. Close revokes the
 session and releases the callback. Keep the sanitized history for reports.
@@ -261,15 +269,14 @@ and field paths belong in diagnostics.
 | Type | Required payload fields | Response |
 | --- | --- | --- |
 | REGISTER | app, build, targets by operation, capabilities, planDigest, sampleDigests by name, ttlMs | READY with resolved targets |
-| ADMIT | traceId, parentSpanId, origin, method, path | ACK with forType ADMIT and sequence |
-| DECIDE | traceId, operation, requestDigest, budgetMs, entry, call | DECISION with traceId, callId, decision and selectedDigest |
-| RECEIPT | traceId, callId, selectedDigest, deliveredDigest, outcome | ACK with forType RECEIPT |
-| ENTRY_END | traceId, service, spanId, pending, gap | ACK with forType ENTRY_END |
-| SEAL | lastSequence | DRAINED with verdict |
+| DECIDE | replayId, traceId, operation, requestDigest, budgetMs, entry, call | DECISION with replayId, traceId, callId, decision and selectedDigest |
+| RECEIPT | replayId, traceId, callId, selectedDigest, deliveredDigest, outcome | ACK with forType RECEIPT |
+| ENTRY_END | replayId, traceId, service, spanId, pending, gap | ACK with forType ENTRY_END |
+| SEAL | replayIds (unique IDs of dispatched roots) | DRAINED with verdict |
 | CLOSE | empty object | REVOKED with empty object |
 | ERROR | code and path | terminal control failure, never a provider result |
 
-Trace and span IDs are nonzero lowercase W3C hex (32 and 16 characters).
+Trace, replay and span IDs are nonzero lowercase W3C hex (32, 32 and 16 characters).
 Target paths are relative to a catalog service. Methods default to POST for
 the classic consumer. The catalog projects approved fields **before** encoding.
 Only the lowercase headers `accept`, `accept-language` and `content-type`
@@ -307,6 +314,6 @@ connection, deadline and scope before considering a duplicate. Same-ID retries
 must have the same content. For a DECIDE retry with a fresh exchange ID,
 compare the logical call's facts and request digest, excluding the remaining
 budget. An application retry has a new call ID. Handler result caching,
-trace admission, drain tracking and socket ownership belong to the relay and
+root reconciliation, drain tracking and socket ownership belong to the relay and
 driver. Never invoke a handler or fall back to a provider on a
 protocol error.

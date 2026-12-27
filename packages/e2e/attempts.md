@@ -1,12 +1,12 @@
-# Admitted Playwright requests
+# Replay-marked Playwright requests
 
 Use bindPlaywrightAttempt from the Playwright entry point in a context
 created with serviceWorkers set to block. Pass the authenticated origin,
 exact entry paths and a registration callback. Registration receives a
-fresh attempt UUID and returns the session's admission and close operations.
-The relay client owns generation and deadlines. Send its ADMIT payload and
-wait for the matching ACK before dispatch. Admission failure aborts the
-request. Registration, browser routing and teardown are context scoped.
+fresh attempt UUID and returns the session's synchronous `dispatch` function
+and an asynchronous `close`. Each dispatch records the root locally and
+returns a fresh 32-character lowercase hex replay ID. The driver sends the
+list of IDs once at verification so missing or extra roots invalidate the run.
 
 POSTs to those exact paths and attempt.post share the existing trace ledger.
 Each root gets a fresh traceparent. Preserve unrelated baggage and tracestate,
@@ -16,22 +16,20 @@ routing does not intercept them. An independent API client remains unbound.
 The tracking and callback APIs stay separate. Use [`@softprobe/injection`](../injection) to supply callbacks and verify delivery.
 
 The classic suite exercises retries (S14, P15), API posts (C02–C08),
-concurrent owners (X01), forged baggage (X02) and browser reuse (X03).
+concurrent owners (X01), ordinary session baggage (X02) and browser reuse (X03).
 
-On each approved browser or API POST the adapter adds
-`X-SP-Inject-Entry: 1` after the authenticated admission response.
-The Java agent uses this marker to reject requests with stripped context.
-It grants no authority. The relay still checks the one-use trace, parent
-span, origin, method and path. Caller-supplied markers are rejected.
-Other traffic, redirects and requests after teardown carry no marker from
-the adapter.
+Each bound POST carries `traceparent`, `tracestate` with
+`sp=mode:replay;tid:T;rid:R` and `sp.session.id=S` in `baggage`.
+`T` and `R` identify the trace and execution. `S` is the session already
+registered by the driver. Unrelated vendor entries and user headers survive.
+Session baggage alone leaves the request outside replay.
 
 ## Web engine
 
 In an `@softprobe/e2e` test, call `bindWebAttempt(browser, options)`
 before `app.open()`. It uses the current web engine context and shared
 trace ledger. Wrap `screen` actions in `trace.window(...)` and compare
-the resulting outbound HTTP trace ID with the admitted trace. Release
+the resulting outbound HTTP trace ID with the trace in the delivery receipt. Release
 the attempt in `finally`. The fixture releases remaining bindings at
 teardown. This API accepts the same options as the Playwright binder.
 

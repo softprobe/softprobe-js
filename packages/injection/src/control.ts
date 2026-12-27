@@ -68,11 +68,11 @@ function controller(factories: Record<string, Factory>) {
         if (url.origin !== run.origin || request.path !== url.pathname) throw new SyntaxError();
         const traceId = randomBytes(16).toString("hex");
         const parentSpanId = randomBytes(8).toString("hex");
-        await run.admit({ traceId, parentSpanId, origin: run.origin, method: "POST", path: request.path });
+        const replayId = run.dispatch({ traceId, origin: run.origin, method: "POST", path: request.path });
         const response = await fetch(url, {
           method: "POST", body: JSON.stringify(request.json), redirect: "error", signal: AbortSignal.timeout(15_000),
           headers: { traceparent: `00-${traceId}-${parentSpanId}-01`, baggage: "sp.session.id=" + run.sessionId,
-            "x-sp-inject-entry": "1", "content-type": "application/json" },
+            tracestate: `sp=mode:replay;tid:${traceId};rid:${replayId}`, "content-type": "application/json" },
         });
         await response.body?.cancel();
         return success({ status: response.status, traceId });

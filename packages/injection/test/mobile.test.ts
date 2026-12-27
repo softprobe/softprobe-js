@@ -34,7 +34,7 @@ test("a restarted device and its replacement deliver only their own decisions", 
     } finally { await run.stop(); }
   }
   assert.equal(sessions.size, 2);
-  assert.equal(requests.filter(row => row.type === "ADMIT").length, 2);
+  assert.deepEqual(requests.filter(row => row.type === "SEAL").map(row => row.payload.replayIds.length), [1, 1]);
 });
 
 test("a missing startup closes the owner before any action", async t => {

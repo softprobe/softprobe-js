@@ -3,8 +3,8 @@ import type { APIResponse, BrowserContext, Route } from "@playwright/test";
 import { BrowserAttemptLedger } from "./correlator.js";
 import { mergeBaggageHeader } from "./mobile-proxy.js";
 
-import { checkHeaders, checkEntryPaths, admitEntry, type AttemptOptions, type Registration } from "./attempt.js";
-export type { AttemptOptions, RootAdmission } from "./attempt.js";
+import { checkHeaders, checkEntryPaths, replayTracestate, type AttemptOptions, type Registration } from "./attempt.js";
+export type { AttemptOptions, RootRequest } from "./attempt.js";
 
 export interface PlaywrightAttempt {
   readonly sessionId: string;
@@ -38,18 +38,18 @@ export async function bindPlaywrightAttempt(
   let owner: Registration | undefined;
   let stopping: Promise<void> | undefined;
 
-  async function authorize(url: URL, headers: Record<string, string>) {
+  function replayHeaders(url: URL, headers: Record<string, string>) {
     if (!owner || stopping || !match(url)) throw new Error("Inactive or foreign request");
     checkHeaders(headers);
     const { recorded, mintedTraceparent } = (traceLedgers.get(context) ?? ledger).recordRequest({
       method: "POST", url: url.href, headers,
     });
     if (!recorded?.spanId || !mintedTraceparent) throw new Error("Missing fresh trace");
-    await admitEntry(owner, url, recorded);
+    const tracestate = replayTracestate(owner, url, recorded.traceId, headers.tracestate);
     if (stopping) throw new Error("Inactive request");
     return {
       ...headers,
-      "x-sp-inject-entry": "1",
+      tracestate,
       traceparent: mintedTraceparent,
       baggage: mergeBaggageHeader(headers.baggage, sessionId)!,
     };
@@ -62,7 +62,7 @@ export async function bindPlaywrightAttempt(
     if (request.method() !== "POST") return route.fallback();
     let response: APIResponse | undefined;
     try {
-      const headers = await authorize(new URL(request.url()), await request.allHeaders());
+      const headers = replayHeaders(new URL(request.url()), await request.allHeaders());
       response = await route.fetch({ headers, maxRedirects: 0 });
       checkResponse(response);
       await route.fulfill({ response });
@@ -103,7 +103,7 @@ export async function bindPlaywrightAttempt(
       }
       const url = new URL(path, base);
       if (path.split("?")[0] !== url.pathname) throw new Error("Noncanonical path");
-      const headers = await authorize(url, {});
+      const headers = replayHeaders(url, {});
       const response = await context.request.post(url.href, { data, headers, maxRedirects: 0 });
       try {
         checkResponse(response);

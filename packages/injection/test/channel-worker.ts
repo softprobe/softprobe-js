@@ -9,9 +9,9 @@ const owner = await connect({
     client: "resttemplate", baseURL: "https://example.org" } },
   handle(ctx) { return ctx.reply(Number(status), { pid: process.pid, attempt: ctx.attempt }); },
 });
-await owner.admit({ traceId: "1".repeat(32), parentSpanId: "2".repeat(16),
+const replayId = owner.dispatch({ traceId: "1".repeat(32),
   origin: owner.origin, method: "POST", path: "/search" });
-process.send?.("ready");
+process.send?.(replayId);
 process.once("message", async () => {
   await owner.close();
   process.disconnect?.();

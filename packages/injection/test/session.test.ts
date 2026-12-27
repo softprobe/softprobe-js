@@ -14,11 +14,10 @@ async function setup(t: test.TestContext) {
     baseURL, endpoint, targets: { authorize: target, ticketed: notification },
     handle(ctx: Context<"authorize" | "ticketed">) { return ctx.reply(402, {}); },
   };
-  async function pay(run: Pick<Awaited<ReturnType<typeof inject.start>>, "sessionId" | "admit">) {
+  async function pay(run: Pick<Awaited<ReturnType<typeof inject.start>>, "sessionId" | "dispatch">) {
     const traceId = randomBytes(16).toString("hex");
-    await run.admit({ origin: baseURL, method: "POST", path: target.entry, traceId,
-      parentSpanId: randomBytes(8).toString("hex") });
-    return fixture.submit(run.sessionId, traceId);
+    const replayId = run.dispatch({ origin: baseURL, method: "POST", path: target.entry, traceId });
+    return fixture.submit(run.sessionId, traceId, replayId);
   }
   return { ...fixture, input, pay };
 }
@@ -52,6 +51,8 @@ test("P15 submissions have distinct attempts, RPC retries reuse selections and s
   assert.equal(controls.sampleGets, 1);
   assert.notEqual(items[0]!.traceId, items[1]!.traceId);
   assert.notEqual(items[0]!.callId, items[1]!.callId);
+  assert.notEqual(items[0]!.replayId, items[1]!.replayId);
+  assert.deepEqual(requests.find(row => row.type === "SEAL")?.payload.replayIds, items.map(row => row.replayId));
   await run.stop();
   await run.stop();
   assert.deepEqual(run.history(), items);

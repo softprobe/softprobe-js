@@ -1,12 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import WebSocket from "ws";
 import { CallbackEngine, type Handler, type Invocation } from "./callback.ts";
 import type { Delivery, Target } from "./contract.ts";
-import { decode, encode, Rejection, type Frame } from "./wire.ts";
+import { callKey, decode, encode, Rejection, type Frame } from "./wire.ts";
 
-export type Admission = Extract<Frame, { type: "ADMIT" }>["payload"];
+export type RootRequest = { traceId: string; origin: string; method: "POST"; path: string };
 export type Endpoint = { url: string; token: string };
 export type Route = Target & { baseURL: string; client: string };
 type Plan<Op extends string> = Handler<Op> & Endpoint & {
@@ -49,8 +49,7 @@ export async function connect<Op extends string>(input: Plan<Op>) {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(url, { headers, handshakeTimeout: exchangeMs, maxPayload: 1_048_576 });
   const pending = new Map<string, Pending>();
-  const reserving = new Set<string>();
-  const roots = new Map<string, Admission>();
+  const roots = new Map<string, RootRequest>();
   const finished = new Map<string, Evidence["payload"]>();
   const calls = new Map<string, Omit<Delivery<Op>, "deliveredDigest">>();
   const deliveries = new Map<string, Delivery<Op>>();
@@ -58,7 +57,6 @@ export async function connect<Op extends string>(input: Plan<Op>) {
   let failure: Rejection | undefined;
   let generation = 0;
   let expiry: NodeJS.Timeout | undefined;
-  let lastSequence = 0;
   let sealed = false;
   let drained = false;
   let closing: Promise<void> | undefined;
@@ -71,7 +69,7 @@ export async function connect<Op extends string>(input: Plan<Op>) {
     socket.terminate();
   }
 
-  function request(type: "REGISTER" | "ADMIT" | "SEAL" | "CLOSE", payload: Frame["payload"]): Promise<Frame> {
+  function request(type: "REGISTER" | "SEAL" | "CLOSE", payload: Frame["payload"]): Promise<Frame> {
     if (failure) return Promise.reject(failure);
     const requestId = randomUUID();
     const envelope = { version: 1, type, sessionId, requestId, deadlineMs: Date.now() + exchangeMs, payload };
@@ -82,7 +80,7 @@ export async function connect<Op extends string>(input: Plan<Op>) {
       pending.set(requestId, {
         accept(response) {
           if (response.deadlineMs !== envelope.deadlineMs ||
-              response.type !== ({ REGISTER: "READY", ADMIT: "ACK", SEAL: "DRAINED", CLOSE: "REVOKED" })[type]) {
+              response.type !== ({ REGISTER: "READY", SEAL: "DRAINED", CLOSE: "REVOKED" })[type]) {
             throw new Rejection("ID_CONFLICT", "requestId");
           }
           clear();
@@ -95,45 +93,50 @@ export async function connect<Op extends string>(input: Plan<Op>) {
   }
 
   function decide(frame: Invocation, owner: CallbackEngine<Op>): Frame {
-    const { traceId, operation, entry, call, requestDigest, budgetMs } = frame.payload;
+    const { replayId, traceId, operation, entry, call, requestDigest, budgetMs } = frame.payload;
+    const key = callKey(replayId, call.id);
+    const root = roots.get(replayId);
+    if (root && (root.traceId !== traceId || root.path !== entry.path)) {
+      throw new Rejection("ID_CONFLICT", "payload.replayId");
+    }
     const route = routes[operation];
     const deadline = Math.min(frame.deadlineMs, Date.now() + budgetMs);
-    if (!Object.hasOwn(routes, operation) || !route || route.entry !== roots.get(traceId)?.path ||
+    if (!Object.hasOwn(routes, operation) || !route ||
         entry.service !== entryService || entry.path !== route.entry || entry.method !== "POST" ||
         call.url !== route.baseURL + route.path || call.client !== route.client || call.method !== "POST") {
-      throw new Rejection("UNADMITTED_TRACE", "payload.operation");
+      throw new Rejection("INVALID_FRAME", "payload.operation");
     }
     if (requestDigest !== digest({ entry, call })) throw new Rejection("DIGEST_MISMATCH", "payload.requestDigest");
-    if (!calls.has(call.id) && (finished.has(traceId) ||
-        [...calls.values()].some(c => c.operation === operation && !deliveries.has(c.callId)))) {
+    if (!calls.has(key) && (finished.has(replayId) ||
+        [...calls.values()].some(c => c.operation === operation && !deliveries.has(callKey(c.replayId, c.callId))))) {
       throw new Rejection("ID_CONFLICT", "payload.operation");
     }
     const { decision, attempt, selectedDigest } = owner.decide(frame, Date.now());
     if (Date.now() >= deadline) throw new Rejection("DEADLINE_EXCEEDED", "handle");
     const outcome = decision.kind === "timeout" ? "timeout" : decision.kind === "fail" ? "blocked" : decision.status;
-    calls.set(call.id, { traceId, sessionId, callId: call.id, selectedDigest, operation: operation as Op, attempt, outcome });
-    return { ...frame, type: "DECISION", payload: { traceId, callId: call.id, decision, selectedDigest } };
+    calls.set(key, { replayId, traceId, sessionId, callId: call.id, selectedDigest, operation: operation as Op, attempt, outcome });
+    return { ...frame, type: "DECISION", payload: { replayId, traceId, callId: call.id, decision, selectedDigest } };
   }
 
   function record(frame: Evidence, owner: CallbackEngine<Op>): Frame {
-    const { traceId } = frame.payload;
-    if (!roots.has(traceId)) throw new Rejection("UNADMITTED_TRACE", "payload.traceId");
+    const { replayId, traceId } = frame.payload;
     owner.ledger.accept(frame, Date.now());
     if (frame.type === "ENTRY_END") {
-      const previous = finished.get(traceId);
+      const previous = finished.get(replayId);
       if (frame.payload.service !== entryService || frame.payload.gap || frame.payload.pending ||
           (previous && !isDeepStrictEqual(previous, frame.payload))) {
-        throw new Rejection("ID_CONFLICT", "payload.traceId");
+        throw new Rejection("ID_CONFLICT", "payload.replayId");
       }
-      finished.set(traceId, frame.payload);
+      finished.set(replayId, frame.payload);
     } else {
       const { callId, selectedDigest, deliveredDigest, outcome } = frame.payload;
-      const call = calls.get(callId);
+      const key = callKey(replayId, callId);
+      const call = calls.get(key);
       if (!call || call.traceId !== traceId || call.selectedDigest !== selectedDigest ||
           deliveredDigest !== selectedDigest || call.outcome !== outcome) {
         throw new Rejection("DIGEST_MISMATCH", "payload.deliveredDigest");
       }
-      deliveries.set(callId, { ...call, deliveredDigest });
+      deliveries.set(key, { ...call, deliveredDigest });
     }
     return { ...frame, type: "ACK", payload: { forType: frame.type } };
   }
@@ -181,30 +184,27 @@ export async function connect<Op extends string>(input: Plan<Op>) {
     throw failure;
   }
 
-  async function admit(root: Admission) {
-    if (sealed || closing || root.origin !== origin || root.method !== "POST" || roots.has(root.traceId) ||
-        reserving.has(root.traceId) ||
-        !Object.values(routes).some(route => route.entry === root.path)) {
-      throw new Rejection("UNADMITTED_TRACE", "payload.traceId");
+  function dispatch(root: RootRequest): string {
+    if (failure) throw failure;
+    if (sealed || closing) throw new Rejection("STALE_OWNER", "sessionId");
+    if (root.origin !== origin || root.method !== "POST" || !Object.values(routes).some(route => route.entry === root.path)
+        || !/^(?!0{32}$)[0-9a-f]{32}$/.test(root.traceId)) {
+      throw new Rejection("INVALID_FRAME", "root");
     }
-    const saved = structuredClone(root);
-    reserving.add(saved.traceId);
-    const ack = await request("ADMIT", saved);
-    if (ack.type !== "ACK" || ack.payload.forType !== "ADMIT" || ack.payload.sequence !== ++lastSequence) {
-      invalidate(new Rejection("ID_CONFLICT", "payload.sequence"));
-      throw failure;
-    }
-    reserving.delete(saved.traceId);
-    roots.set(saved.traceId, saved);
-    return ack.payload;
+    const replayId = randomBytes(16).toString("hex");
+    roots.set(replayId, { ...root });
+    return replayId;
   }
 
   async function seal() {
-    if (sealed || closing || reserving.size) throw new Rejection("STALE_OWNER", "sessionId");
+    if (sealed || closing) throw new Rejection("STALE_OWNER", "sessionId");
     sealed = true;
-    const response = await request("SEAL", { lastSequence });
+    const replayIds = Array.from(roots.keys());
+    const response = await request("SEAL", { replayIds });
     drained = true;
-    if (response.type !== "DRAINED" || roots.size !== finished.size || calls.size !== deliveries.size) {
+    if (response.type !== "DRAINED" || roots.size !== finished.size || calls.size !== deliveries.size ||
+        [...calls.values()].some(call => !roots.has(call.replayId)) ||
+        replayIds.some(id => finished.get(id)?.traceId !== roots.get(id)?.traceId)) {
       return "INVALID" as const;
     }
     return response.payload.verdict;
@@ -224,5 +224,5 @@ export async function connect<Op extends string>(input: Plan<Op>) {
     });
   }
 
-  return { sessionId, origin, admit, seal, close, history };
+  return { sessionId, origin, dispatch, seal, close, history };
 }
