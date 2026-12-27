@@ -25,7 +25,7 @@ In your Node test project, install the driver as a development dependency.
 npm install -D "$packs"/softprobe-injection-*.tgz
 ```
 
-For Playwright, web, mobile, or Maestro, install the matching adapters too.
+For Playwright, Uwright, web, mobile, or Maestro, install the matching adapters too.
 
 ```sh
 npm install -D "$packs"/softprobe-tracing-*.tgz "$packs"/softprobe-e2e-*.tgz
@@ -89,6 +89,54 @@ Start before navigation. Use `run.post(path, json)` for application
 requests outside the browser. The worker checks the nearest suite
 `tsconfig.json`. For a custom layout, pass `suiteRoot`. On failure, save
 `run.history()` and preserve teardown errors.
+
+## Uwright
+
+Use a Uwright build that exports `runFlow` and `runPlaywrightFlow`. Install
+the Playwright dependencies above and configure the same relay credentials.
+Keep the user journey in Markdown. In the TypeScript scenario, name the
+dependency and check what the service received.
+
+```ts
+import { runFlow } from "uwright";
+import { arex } from "@softprobe/injection/uwright";
+
+await runFlow({
+  flow: "uwright/flows/retry-payment.flow.md",
+  mode: "strict",
+  start: arex({
+    targets: {
+      authorize: { entry: "/checkout", service: "payments", path: "/authorize" },
+    },
+    handle(ctx) {
+      return ctx.attempt === 1
+        ? ctx.timeout("read")
+        : ctx.reply(200, { authorized: true });
+    },
+    async verify(run) {
+      await run.verify([
+        { operation: "authorize", attempt: 1, outcome: "timeout" },
+        { operation: "authorize", attempt: 2, outcome: 200 },
+      ]);
+    },
+  }),
+});
+```
+
+Replace the target and payload with your deployment's values. The same
+`start` hook works with `runPlaywrightFlow` on an existing page. Uwright
+supplies the browser context and application URL before navigation. The
+adapter checks the project's `tsconfig.json` or the directory specified by
+`suiteRoot`. Each start registers a new owner and admits fresh W3C traces
+for entry requests. The runner stops the binding before reporting success.
+
+Use `onStart(run)` to retain the session ID or save `run.history()` after
+cleanup. Use `beforeStep(step, run)` to check side effects before a retry.
+Inside `verify(run, { page })`, call `await run.verify(expected)` once.
+The flow rejects early, missing, or failed verification even if the callback catches the failure. For a negative
+control, `await run.verifyFailure(expected, exactMessage)` requires a
+`FAIL` verdict with that exact message and returns the observed receipts.
+An invalid session or a successful verification fails this control.
 
 ## Runner-independent sessions
 

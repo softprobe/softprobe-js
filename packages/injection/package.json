@@ -11,6 +11,11 @@
       "import": "./dist/playwright.js",
       "default": "./dist/playwright.js"
     },
+    "./uwright": {
+      "types": "./dist/uwright.d.ts",
+      "import": "./dist/uwright.js",
+      "default": "./dist/uwright.js"
+    },
     "./wire": {
       "types": "./dist/wire.d.ts",
       "import": "./dist/wire.js"
@@ -51,7 +56,7 @@
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "lint": "tsc --noEmit",
     "control": "node test/control.mjs",
-    "browser": "playwright test test/suite/attempt.spec.ts --reporter=line && node test/owners.mjs",
+    "browser": "playwright test test/suite/ --reporter=line && node test/owners.mjs",
     "web": "node test/web.mjs",
     "mobile": "node test/mobile/device.mjs",
     "maestro": "node test/mobile/companion.mjs",
