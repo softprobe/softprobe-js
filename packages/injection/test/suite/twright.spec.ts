@@ -1,10 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { arex, type ArexOptions, type Run } from "@softprobe/injection/uwright";
+import { arex, type ArexOptions, type Run } from "@softprobe/injection/twright";
 import { relay } from "../relay.ts";
 
 test.use({ serviceWorkers: "block" });
 
-test("Uwright reconciles both replay IDs on retry and isolates the next run", async ({ context, page }) => {
+test("Twright reconciles both replay IDs on retry and isolates the next run", async ({ context, page }) => {
   const app = await relay();
   const { endpoint, baseURL, target } = app;
   const flow = "retry.flow.md";
@@ -69,7 +69,7 @@ test("Uwright reconciles both replay IDs on retry and isolates the next run", as
   } finally { app.close(); }
 });
 
-test("Uwright rejects missing, swallowed and unawaited checks and validates exact negative controls",
+test("Twright rejects missing, swallowed and unawaited checks and validates exact negative controls",
   async ({ context, page }) => {
     const app = await relay();
     const { endpoint, baseURL, target } = app;

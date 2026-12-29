@@ -11,10 +11,10 @@
       "import": "./dist/playwright.js",
       "default": "./dist/playwright.js"
     },
-    "./uwright": {
-      "types": "./dist/uwright.d.ts",
-      "import": "./dist/uwright.js",
-      "default": "./dist/uwright.js"
+    "./twright": {
+      "types": "./dist/twright.d.ts",
+      "import": "./dist/twright.js",
+      "default": "./dist/twright.js"
     },
     "./wire": {
       "types": "./dist/wire.d.ts",
