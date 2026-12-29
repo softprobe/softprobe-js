@@ -92,14 +92,14 @@ requests outside the browser. The worker checks the nearest suite
 
 ## Twright
 
-Install the [standalone Twright package](https://github.com/softprobe/blackbox/tree/main/twright#install-or-upgrade)
-in your test project alongside the Playwright dependencies above. Use the
+Put the [Twright executable](https://github.com/softprobe/blackbox/blob/main/twright/RELEASING.md)
+on PATH and install `@softprobe/e2e` alongside the Playwright dependencies above. Use the
 same relay credentials. Other adapters work without Twright.
 Keep the user journey in Markdown. In the TypeScript scenario, name the
 dependency and check what the service received.
 
 ```ts
-import { runFlow } from "twright";
+import { runFlow } from "@softprobe/e2e/twright";
 import { arex } from "@softprobe/injection/twright";
 
 await runFlow({

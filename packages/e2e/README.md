@@ -77,3 +77,27 @@ test("verifies backend outbound HTTP call", async ({ page, trace }) => {
 For an isolated test deployment with an authenticated relay client, see
 [how to bind a Playwright attempt](https://github.com/softprobe/softprobe-js/blob/main/packages/e2e/attempts.md).
 Ordinary tracing does not require a registration.
+
+## Twright
+
+Put the [Twright executable](https://github.com/softprobe/blackbox/blob/main/twright/RELEASING.md)
+on PATH and run `twright init` in your project. The executable contains the
+editor, Watch UI and test runtime. Use the optional JavaScript API when a test
+needs a custom host, driver or lifecycle hook.
+
+```ts
+import { loadWorkspace } from "@softprobe/e2e/twright";
+
+const workspace = await loadWorkspace(process.cwd());
+console.log(workspace.flows.map(flow => flow.path));
+```
+
+Use `runPlaywrightFlow` with a Playwright page and one handler per step.
+The optional `start` hook can supply [Arex injection](../injection/README.md#twright).
+For coding-agent workflows, pass `author` or `authorMaestro` from the same
+entry point to `createVerifiedPlanner`. Those two authors use a signed-in
+Codex CLI and send the provided test data and observations to it.
+
+Only importing `@softprobe/e2e/twright` invokes `twright runtime`. It loads the
+JavaScript entry point bundled with that executable. Other SDK entry points
+and the standalone Twright UI operate independently.

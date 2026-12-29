@@ -20,6 +20,11 @@
       "types": "./dist/mobile.d.ts",
       "import": "./dist/mobile.js",
       "default": "./dist/mobile.js"
+    },
+    "./twright": {
+      "types": "./dist/twright.d.ts",
+      "import": "./dist/twright.js",
+      "default": "./dist/twright.js"
     }
   },
   "files": [

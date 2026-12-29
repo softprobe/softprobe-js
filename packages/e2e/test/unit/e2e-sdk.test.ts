@@ -88,6 +88,7 @@ describe("@softprobe/e2e public contract and branded types", () => {
       ".",
       "./playwright",
       "./mobile",
+      "./twright",
     ]);
 
     const forbiddenPaths = [

@@ -61,6 +61,18 @@ test](../../packages/e2e/test/integration/headless-chromium.test.ts)
 checks the outbound trace ID and isolated cleanup. This public package
 has no dependency on a callback engine.
 
+### Twright Markdown tests
+
+[`@softprobe/e2e/twright`](../../packages/e2e/README.md#twright) exposes the
+flow lifecycle, planners, Watch and suite runners from the installed executable.
+The [SDK checks](../../packages/e2e/test/unit/twright.test.ts) exercise runtime
+discovery and the missing-binary error. After building, run
+`npm test -w @softprobe/e2e -- twright`. To verify the packaged SDK,
+put the real `twright` executable on PATH in a clean consumer, run
+`twright init` and use `loadWorkspace` to read its starter case.
+Run the same case with `runPlaywrightFlow` and check that hooks receive the
+caller’s browser context. All other SDK entry points work without the executable.
+
 ### Twright browser journeys
 
 [`@softprobe/injection/twright`](../../packages/injection/README.md#twright)
@@ -74,7 +86,7 @@ failed verification, exact failure messages and cleanup after a failed start.
 Negative controls reject missing, blank or non-string messages.
 Run `npm run browser -w @softprobe/injection` after building. The fixture
 imports the package subpath without installing Twright. Applications
-install the separate `twright` package to run Markdown flows.
+use the Twright executable and `@softprobe/e2e/twright` to run Markdown flows.
 
 ### Reused mobile devices
 
