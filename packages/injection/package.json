@@ -1,6 +1,6 @@
 {
   "name": "@softprobe/injection",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Choose dependency responses in Arex tests and verify delivery from Node, Playwright, web, mobile and Maestro",
   "type": "module",
   "main": "./dist/index.js",
@@ -65,7 +65,7 @@
   },
   "peerDependencies": {
     "@playwright/test": ">=1.50.0",
-    "@softprobe/e2e": "0.3.1"
+    "@softprobe/e2e": "0.4.0"
   },
   "peerDependenciesMeta": {
     "@softprobe/e2e": {
