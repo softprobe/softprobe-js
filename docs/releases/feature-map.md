@@ -61,6 +61,18 @@ test](../../packages/e2e/test/integration/headless-chromium.test.ts)
 checks the outbound trace ID and isolated cleanup. This public package
 has no dependency on a callback engine.
 
+### Uwright browser journeys
+
+[`@softprobe/injection/uwright`](../../packages/injection/README.md#uwright)
+binds the Uwright browser context before navigation. The scenario chooses
+responses synchronously and checks delivery receipts before the flow passes.
+The [browser fixture](../../packages/injection/test/suite/uwright.spec.ts)
+retries a failed payment in one session. Each submission gets a fresh trace
+and replay ID. Verification reconciles both replay IDs with the completed
+requests and their delivery receipts. The fixture also checks missing or
+failed verification, exact failure messages and cleanup after a failed start.
+Negative controls reject missing, blank or non-string messages.
+
 ### Reused mobile devices
 
 `@softprobe/e2e/mobile` supplies app launch arguments for one attempt.
