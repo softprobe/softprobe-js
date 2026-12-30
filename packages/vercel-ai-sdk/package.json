@@ -1,6 +1,6 @@
 {
   "name": "@softprobe/vercel-ai-sdk",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Softprobe telemetry integration for the Vercel AI SDK",
   "type": "module",
   "main": "./dist/index.js",
