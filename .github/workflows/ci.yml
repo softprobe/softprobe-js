@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/rc, feat/e2e-sdk, feat/application-session-capture-sdk, 'feat/arex-inject-*', arex/728-mock-policy]
+    branches: [main, feat/rc, feat/e2e-sdk, feat/application-session-capture-sdk, 'feat/arex-inject-*', arex/728-mock-policy, feat/uwright-arex]
 
 jobs:
   build-test:

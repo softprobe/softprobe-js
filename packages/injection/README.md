@@ -25,7 +25,7 @@ In your Node test project, install the driver as a development dependency.
 npm install -D "$packs"/softprobe-injection-*.tgz
 ```
 
-For Playwright, Uwright, web, mobile, or Maestro, install the matching adapters too.
+For Playwright, Twright, web, mobile, or Maestro, install the matching adapters too.
 
 ```sh
 npm install -D "$packs"/softprobe-tracing-*.tgz "$packs"/softprobe-e2e-*.tgz
@@ -90,19 +90,20 @@ requests outside the browser. The worker checks the nearest suite
 `tsconfig.json`. For a custom layout, pass `suiteRoot`. On failure, save
 `run.history()` and preserve teardown errors.
 
-## Uwright
+## Twright
 
-Use a Uwright build that exports `runFlow` and `runPlaywrightFlow`. Install
-the Playwright dependencies above and configure the same relay credentials.
+Put the [Twright executable](https://github.com/softprobe/blackbox/blob/main/twright/RELEASING.md)
+on PATH and install `@softprobe/e2e` alongside the Playwright dependencies above. Use the
+same relay credentials. Other adapters work without Twright.
 Keep the user journey in Markdown. In the TypeScript scenario, name the
 dependency and check what the service received.
 
 ```ts
-import { runFlow } from "uwright";
-import { arex } from "@softprobe/injection/uwright";
+import { runFlow } from "@softprobe/e2e/twright";
+import { arex } from "@softprobe/injection/twright";
 
 await runFlow({
-  flow: "uwright/flows/retry-payment.flow.md",
+  flow: "twright/flows/retry-payment.flow.md",
   mode: "strict",
   start: arex({
     targets: {
@@ -124,7 +125,7 @@ await runFlow({
 ```
 
 Replace the target and payload with your deployment's values. The same
-`start` hook works with `runPlaywrightFlow` on an existing page. Uwright
+`start` hook works with `runPlaywrightFlow` on an existing page. Twright
 supplies the browser context and application URL before navigation. The
 adapter checks the project's `tsconfig.json` or the directory specified by
 `suiteRoot`. Each start registers one test session. A retry keeps that session

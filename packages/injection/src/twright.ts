@@ -5,7 +5,7 @@ import { VerificationError, type StartOptions } from "./session.ts";
 
 export type * from "./contract.ts";
 
-// Structural types keep Uwright optional for other injection consumers.
+// Structural types keep Twright optional for other injection consumers.
 interface FlowStart {
   root: string;
   flow: string;
